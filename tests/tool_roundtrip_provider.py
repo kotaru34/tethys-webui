@@ -17,7 +17,7 @@ def handle_tool_fixture(payload,chunk):
             chunk(choices=[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"mcp-fixture-call","type":"function","function":{"name":"public_fixture_lookup","arguments":'{"query":"fixture"}'}}]},"finish_reason":None}])
             chunk(choices=[{"index":0,"delta":{},"finish_reason":"tool_calls"}])
             return True
-        else:answer="MCP fixture unavailable"
+        else:answer="MCP fixture unavailable: "+",".join(sorted(n for n in names if isinstance(n,str)))
         chunk(choices=[{"index":0,"delta":{"content":answer},"finish_reason":None}])
         chunk(choices=[{"index":0,"delta":{},"finish_reason":"stop"}])
         return True

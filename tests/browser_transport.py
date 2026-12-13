@@ -30,7 +30,7 @@ def complete_browser(base,call,token,model,*,prompt="synthetic fixture only",ans
         assert res.get("run_ids"),res
         assert done.wait(60),"No final browser chat event"
         wire=json.dumps(received)
-        assert answer in wire,wire[:500]
+        assert answer in wire,wire[-3500:]
         if not admin:
             assert not any((p.get("data") or {}).get("type")=="response:completion" for p in received),wire[:500]
         saved=call("/api/v1/chats/"+res["chat_id"],token)

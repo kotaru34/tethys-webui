@@ -2,7 +2,7 @@
 Run inside the existing container. No OWUI imports, DB migrations or HTTP calls.
 Persisted keys are not necessarily effective settings when persistence is disabled.
 """
-import json,os,sqlite3,sys
+import hashlib,json,os,sqlite3,sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -62,7 +62,11 @@ def inventory(db):
         if table in tables:
             cols={r[1] for r in db.execute("PRAGMA table_info("+table+")")}
             fields=[k for k in ("id","name","type","is_active","is_global") if k in cols]
-            report[table+"s"]=select("SELECT "+",".join(fields)+" FROM "+table)
+            rows=select("SELECT "+",".join(fields+(["content"] if table=="tool" and "content" in cols else []))+" FROM "+table)
+            for row in rows:
+                content=row.pop("content",None)
+                if isinstance(content,str):row["source_sha256"]=hashlib.sha256(content.encode()).hexdigest()
+            report[table+"s"]=rows
     report["persisted_flags"]={k:config(k) for k in ("ui.enable_signup","ui.default_user_role","ui.default_models",
         "memories.enable","rag.embedding_engine","rag.embedding_model","ui.enable_community_sharing","auth.enable_api_keys")}
     report["embedding_endpoint"]=endpoint(config("rag.openai.api_base_url") or config("rag.ollama.base_url"))

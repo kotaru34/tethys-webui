@@ -4,6 +4,7 @@ Only administrator-configured public search connectors are admitted. The
 environment contains IDs, never credentials. No client can extend these sets.
 """
 import json
+import hashlib
 import os
 import re
 from copy import deepcopy
@@ -15,6 +16,38 @@ BUILTINS=frozenset({
 })
 def model_id():
     return os.environ.get("TETHYS_COMMUNITY_MODEL_ID","").strip()
+NATIVE_SEARCH_FUNCTIONS=frozenset({"search_web","lookup","search_images","search_videos","read_webpage","read_pdf","reverse_image"})
+
+def native_search_id():
+    value=os.environ.get("TETHYS_COMMUNITY_SEARCH_NATIVE_ID","").strip()
+    digest=os.environ.get("TETHYS_COMMUNITY_SEARCH_NATIVE_SHA256","").strip()
+    if re.fullmatch(r"[A-Za-z0-9_-]+",value) and re.fullmatch(r"[a-f0-9]{64}",digest):
+        return value
+    return None
+
+def native_source_allowed(tool_id,content):
+    return bool(native_search_id() and tool_id==native_search_id() and isinstance(content,str)
+                and hashlib.sha256(content.encode()).hexdigest()==os.environ.get("TETHYS_COMMUNITY_SEARCH_NATIVE_SHA256"))
+
+def native_args_allowed(name,args,kwargs):
+    if name not in NATIVE_SEARCH_FUNCTIONS or args or any(k.startswith("__") for k in kwargs):
+        return False
+    if kwargs.get("profile","standard")!="standard" or kwargs.get("category")=="onion":
+        return False
+    if "operation" in kwargs and kwargs["operation"] not in ("search","quick_lookup","fetch","pdf","reverse_image"):
+        return False
+    return True
+
+def public_native_spec(spec):
+    spec=deepcopy(spec)
+    props=spec.get("parameters",{}).get("properties",{})
+    if "profile" in props:
+        props["profile"]={**props["profile"],"enum":["standard"],"default":"standard",
+                           "description":"Public standard search only."}
+    if "category" in props and isinstance(props["category"].get("enum"),list):
+        props["category"]["enum"]=[v for v in props["category"]["enum"] if v!="onion"]
+    return spec
+
 def search_tool_ids():
     try:
         values=json.loads(os.environ.get("TETHYS_COMMUNITY_SEARCH_TOOL_IDS","[]"))
@@ -24,7 +57,7 @@ def search_tool_ids():
         not isinstance(v,str) or not re.fullmatch(r"server:mcp:[A-Za-z0-9_-]+",v) for v in values
     ):
         return []
-    return list(dict.fromkeys(values))
+    return list(dict.fromkeys(values+([native_search_id()] if native_search_id() else [])))
 
 def allowed_model(value):
     return bool(model_id()) and value==model_id()

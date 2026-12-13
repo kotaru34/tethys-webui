@@ -183,12 +183,39 @@ def patch_main(s):
     return s
 
 def patch_tools(s):
-    return replace(s,"    for func in builtin_functions:\n        callable =",
+    s=replace(s,"    for func in builtin_functions:\n        callable =",
         "    if user.get('role') != 'admin':\n"
         "        from open_webui.utils.tethys_community_access import BUILTINS\n"
         "        builtin_functions = [func for func in builtin_functions if func.__name__ in BUILTINS]\n"
         "        tools_dict = {name: value for name, value in tools_dict.items() if name in BUILTINS}\n"
         "    for func in builtin_functions:\n        callable =")
+    s=replace(s,"    for tool_id in tool_ids:\n        tool = tool_models.get(tool_id)",
+        "    from open_webui.utils.tethys_community_access import search_tool_ids, native_source_allowed, NATIVE_SEARCH_FUNCTIONS, public_native_spec\n"
+        "    if user.role != 'admin':\n"
+        "        tool_ids = [tid for tid in tool_ids if tid in search_tool_ids()]\n"
+        "    for tool_id in tool_ids:\n"
+        "        tool = tool_models.get(tool_id)")
+    s=replace(s,"            tools_cache = get_tools_cache(request)\n            tool_contents_cache = get_tool_contents_cache(request)",
+        "            if user.role != 'admin' and not native_source_allowed(tool_id, tool.content):\n"
+        "                continue\n"
+        "            tools_cache = get_tools_cache(request)\n            tool_contents_cache = get_tool_contents_cache(request)")
+    s=replace(s,"            for spec in tool.specs:\n                # TODO: Fix hack for OpenAI API",
+        "            for spec in tool.specs:\n"
+        "                if user.role != 'admin':\n"
+        "                    if spec.get('name') not in NATIVE_SEARCH_FUNCTIONS:\n"
+        "                        continue\n"
+        "                    spec = public_native_spec(spec)\n"
+        "                # TODO: Fix hack for OpenAI API")
+    s=replace(s,"        return await function(*args, **kwargs)\n\n    guarded.__tool_id__ = tool_id",
+        "        from open_webui.utils.tethys_community_access import native_search_id, native_source_allowed, native_args_allowed\n"
+        "        if tool_id == native_search_id():\n"
+        "            bound_user = (getattr(function, '__extra_params__', None) or {}).get('__user__') or {}\n"
+        "            if bound_user.get('role') != 'admin':\n"
+        "                current = await Tools.get_tool_by_id(tool_id)\n"
+        "                if not current or not native_source_allowed(tool_id, current.content) or not native_args_allowed(function.__name__, args, kwargs):\n"
+        "                    return '{\"status\":\"unavailable\",\"error\":\"profile_not_allowed\"}'\n"
+        "        return await function(*args, **kwargs)\n\n    guarded.__tool_id__ = tool_id")
+    return s
 
 def patch_discovery(s, name):
     if name=="tools":

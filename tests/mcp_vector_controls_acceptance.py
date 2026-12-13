@@ -13,7 +13,7 @@ def main():
         grants=[{"principal_type":"user","principal_id":ids["user"],"permission":"read"}] if name=="public-fixture" else []
         connections.append({"type":"mcp","url":f"http://127.0.0.1:{port}/mcp","auth_type":"none",
                             "info":{"id":name,"name":name},"config":{"enable":True,"access_grants":grants}})
-    call("/api/v1/configs/import",admin,{"config":{"tool_server.connections":connections}})
+    call("/api/v1/configs/import",admin,{"config":{"tool_server.connections":connections,"chat.tool_search.enable":False}})
     assert [t["id"] for t in call("/api/v1/tools/",user)]==["server:mcp:public-fixture"]
     assert call("/api/v1/tools/",second)==[]
     res=complete_browser(BASE,call,user,MODEL,prompt="TETHYS_MCP_FIXTURE",answer="MCP fixture completed.")

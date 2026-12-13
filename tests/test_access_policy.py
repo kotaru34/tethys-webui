@@ -28,3 +28,22 @@ class AccessPolicyTests(unittest.TestCase):
     def test_invalid_connector_configuration(self):
         with patch.dict(os.environ,{"TETHYS_COMMUNITY_SEARCH_TOOL_IDS":'["server:mcp:public","local-tool"]'}):
             self.assertEqual(search_tool_ids(),[])
+
+    def test_native_pin_and_profile(self):
+        import hashlib
+        from community.access_policy import native_search_id,native_source_allowed,native_args_allowed,public_native_spec
+        content="fixture"
+        with patch.dict(os.environ,{"TETHYS_COMMUNITY_SEARCH_NATIVE_ID":"search",
+             "TETHYS_COMMUNITY_SEARCH_NATIVE_SHA256":hashlib.sha256(content.encode()).hexdigest()},clear=True):
+            self.assertEqual(native_search_id(),"search")
+            self.assertEqual(search_tool_ids(),["search"])
+            self.assertTrue(native_source_allowed("search",content))
+            self.assertFalse(native_source_allowed("search",content+"changed"))
+            self.assertTrue(native_args_allowed("search_web",(),{"profile":"standard"}))
+            for args in ({"profile":"tor"},{"profile":"private"},{"category":"onion"},{"__user__":{}},{"operation":"shell"}):
+                self.assertFalse(native_args_allowed("search_web",(),args))
+            self.assertFalse(native_args_allowed("unsafe",(),{}))
+            source={"parameters":{"properties":{"profile":{"enum":["standard","private","tor"]},"category":{"enum":["wiki","onion"]}}}}
+            result=public_native_spec(source)
+            self.assertEqual(result["parameters"]["properties"]["profile"]["enum"],["standard"])
+            self.assertEqual(source["parameters"]["properties"]["profile"]["enum"],["standard","private","tor"])
