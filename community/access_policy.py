@@ -69,7 +69,7 @@ def normalize_browser_payload(body):
     features=body.get("features") or {}
     if not isinstance(features,dict):
         raise ValueError("Invalid chat features")
-    body["features"]={"memory":features.get("memory",True) is True}
+    body["features"]={"memory":features.get("memory") is True}
     body["tool_ids"]=allowed
     body["stream"]=True
     body.pop("background_tasks",None)

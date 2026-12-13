@@ -59,6 +59,9 @@ docker exec -i "$name" python - "$chat_id" "$message_id" < "$TETHYS_COMMUNITY_RO
 result="$(python "$TETHYS_COMMUNITY_ROOT/tests/tool_roundtrip_acceptance.py")"
 read -r chat_id message_id < <(python -c 'import json,sys; r=json.loads(sys.argv[1]); print(r["chat_id"],r["message_id"])' "$result")
 docker exec -i "$name" python - "$chat_id" "$message_id" < "$TETHYS_COMMUNITY_ROOT/tests/check_tool_canonical.py"
+second="$(python "$TETHYS_COMMUNITY_ROOT/tests/registration_memory_acceptance.py" setup)"
+memory_ids="$(docker exec -i "$name" python - "$(cat "$work/accounts.json")" "$second" < "$TETHYS_COMMUNITY_ROOT/tests/seed_memory_scope.py" | tail -n 1)"
+python "$TETHYS_COMMUNITY_ROOT/tests/registration_memory_acceptance.py" check "$memory_ids"
 ''')
 p.write_text(s)
 PY

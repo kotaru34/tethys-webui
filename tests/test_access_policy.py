@@ -9,6 +9,8 @@ class AccessPolicyTests(unittest.TestCase):
     def test_allowlist(self):
         with patch.dict(os.environ,{"TETHYS_COMMUNITY_MODEL_ID":"yuki","TETHYS_COMMUNITY_SEARCH_TOOL_IDS":'["server:mcp:public-search"]'},clear=True):
             self.assertTrue(allowed_model("yuki"))
+            self.assertEqual(normalize_browser_payload({"model":"yuki"})["features"],{"memory":False})
+            self.assertEqual(normalize_browser_payload({"model":"yuki","features":{"memory":True}})["features"],{"memory":True})
             self.assertFalse(allowed_model("base"))
             self.assertEqual(normalize_browser_payload({"model":"yuki"})["tool_ids"],["server:mcp:public-search"])
             self.assertEqual(normalize_browser_payload({"model":"yuki","params":{"temperature":3,"model_controls":{"yuki":{"thinking":"fast"}}}})["params"],
