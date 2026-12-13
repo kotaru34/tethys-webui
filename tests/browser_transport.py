@@ -1,0 +1,39 @@
+"""Disposable fixture: exercise the normal authenticated socket chat route."""
+import json,threading,uuid,time
+import socketio
+
+def complete_browser(base,call,token,model):
+    client=socketio.Client(reconnection=False,request_timeout=15)
+    received=[]
+    done=threading.Event()
+    mid=str(uuid.uuid4())
+    uid=str(uuid.uuid4())
+    @client.on("events")
+    def event(packet):
+        if not isinstance(packet,dict) or packet.get("message_id")!=mid:return
+        received.append(packet)
+        item=packet.get("data") or {}
+        if item.get("type")=="chat:message:error" or (item.get("type")=="chat:completion" and (item.get("data") or {}).get("done") is True):
+            done.set()
+    client.connect(base,auth={"token":token},transports=["websocket"],socketio_path="ws/socket.io",wait_timeout=20)
+    try:
+        body={"model":model,"stream":True,"session_id":client.get_sid("/"),"parent_id":None,"id":mid,
+              "messages":[{"role":"user","content":"synthetic fixture only"}],
+              "user_message":{"role":"user","id":uid,"content":"synthetic fixture only","parentId":None,
+                              "childrenIds":[mid],"timestamp":int(time.time())}}
+        res=call("/api/chat/completions",token,body)
+        assert res.get("run_ids"),res
+        assert done.wait(60),"No final browser chat event"
+        wire=json.dumps(received)
+        assert "fixture answer" in wire,wire[:500]
+        assert not any((p.get("data") or {}).get("type")=="response:completion" for p in received),wire[:500]
+        saved=call("/api/v1/chats/"+res["chat_id"],token)
+        assert "fixture answer" in json.dumps(saved)
+        # Wait until final accounting/cleanup, not just the completion event.
+        deadline=time.monotonic()+15
+        while time.monotonic()<deadline:
+            if not call("/api/v1/chats/"+res["chat_id"]+"/runs",token).get("run_ids"):
+                break
+            time.sleep(.2)
+        else:raise AssertionError("Browser chat run did not finish")
+    finally:client.disconnect()

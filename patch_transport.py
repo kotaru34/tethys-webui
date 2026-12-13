@@ -10,6 +10,7 @@ MODEL=Path("backend/open_webui/models/chats.py")
 UTIL=Path("backend/open_webui/utils")
 SOCKET=Path("backend/open_webui/socket/main.py")
 MIDDLEWARE=UTIL/"middleware.py"
+MAIN=Path("backend/open_webui/main.py")
 def replace(s,a,b):
     if s.count(a)!=1: raise ValueError("unexpected source anchor: "+a[:100])
     return s.replace(a,b,1)
@@ -100,6 +101,24 @@ def patch_middleware(s):
         "                            await emit_client_delta(event_data)")
     return s
 
+def patch_main(s):
+    # This file contains the pinned analytics overlay. Only touch exact route
+    # registration anchors. Dependencies run on HTTP dispatch, not Python calls.
+    s=replace(s,"app.include_router(ollama.router, prefix='/ollama', tags=['ollama'])",
+        "app.include_router(ollama.router, prefix='/ollama', tags=['ollama'], dependencies=[Depends(get_admin_user)])")
+    s=replace(s,"app.include_router(openai.router, prefix='/openai', tags=['openai'])",
+        "app.include_router(openai.router, prefix='/openai', tags=['openai'], dependencies=[Depends(get_admin_user)])")
+    s=replace(s,"@app.post('/api/chat/completions')",
+        "from open_webui.utils.tethys_community_http import require_browser_chat\n\n"
+        "@app.post('/api/chat/completions', dependencies=[Depends(require_browser_chat)])")
+    for route in ("/api/v1/chat/completions","/api/embeddings","/api/v1/embeddings",
+                  "/api/message","/api/v1/messages","/api/message/count_tokens",
+                  "/api/v1/messages/count_tokens","/api/chat/completed",
+                  "/api/chat/actions/{action_id}","/api/v1/chats/{id}/messages/{message_id}/resolve",
+                  "/api/v1/chats/{chat_id:path}/runs/resume"):
+        s=replace(s,f"@app.post('{route}')",f"@app.post('{route}', dependencies=[Depends(get_admin_user)])")
+    return s
+
 def patch(checkout):
     raw=(checkout/ROUTER).read_bytes()
     if blob(raw)!="c9a51addec183efbe2e862f75f71d7791a4389cd":
@@ -113,13 +132,14 @@ def patch(checkout):
     if blob(middleware_raw)!="a4f5a8f1f8b05320e5dd4f1ece3ed4d367e94f61":
         raise ValueError("unsupported middleware.py")
     edits=((ROUTER,router),(MODEL,model),(SOCKET,patch_socket(socket_raw.decode())),
-           (MIDDLEWARE,patch_middleware(middleware_raw.decode())))
+           (MIDDLEWARE,patch_middleware(middleware_raw.decode())),(MAIN,patch_main((checkout/MAIN).read_text())))
     for name,value in edits:
         compile(value,str(name),"exec")
     for name,value in edits:
         (checkout/name).write_text(value)
     shutil.copyfile(ROOT/"community/server_projection.py",checkout/UTIL/"tethys_community_projection.py")
     shutil.copyfile(ROOT/"community/chat_route.py",checkout/UTIL/"tethys_community_route.py")
+    shutil.copyfile(ROOT/"community/http_policy.py",checkout/UTIL/"tethys_community_http.py")
 if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("checkout",type=Path)
     patch(p.parse_args().checkout)

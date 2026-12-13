@@ -8,6 +8,26 @@ tag="$2"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 cp -a "$build/analytics/." "$tmp/"
+cp "$root/tests/browser_transport.py" "$tmp/tests/browser_transport.py"
+python3 - "$tmp/tests/container_acceptance.py" <<'PY'
+from pathlib import Path
+import sys
+p=Path(sys.argv[1])
+s=p.read_text()
+a='    complete(admin,False);complete(user,False);complete(user,True)'
+if s.count(a)!=1:raise SystemExit("analytics fixture anchor changed")
+s=s.replace(a,'''    from browser_transport import complete_browser
+    direct={"model":MODEL,"messages":[{"role":"user","content":"synthetic fixture only"}],"stream":False}
+    for path in ("/openai/chat/completions","/openai/responses","/ollama/api/chat","/api/v1/chat/completions","/api/message","/api/v1/messages"):
+        call(path,user,direct,expected=401)
+    for stream in (False,True):
+        call("/api/chat/completions",user,{**direct,"stream":stream},expected=403)
+    call("/api/chat/completions",user,{**direct,"session_id":"not-a-session","parent_id":None,"id":"fixture"},expected=403)
+    complete(admin,False)
+    complete_browser(BASE,call,user,MODEL)
+    complete_browser(BASE,call,user,MODEL)''')
+p.write_text(s)
+PY
 python3 - "$tmp/scripts/container-acceptance.sh" <<'PY'
 from pathlib import Path
 import sys
