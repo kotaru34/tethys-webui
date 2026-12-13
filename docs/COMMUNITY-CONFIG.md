@@ -13,3 +13,5 @@ Workspace curation and raw tool specifications are admin-only. Ordinary chat his
 Memory normalization respects the native UI memory flag; absent means disabled for that request, rather than overriding personal opt-out. The fixture enables signup with Pending, verifies denial and manual promotion, seeds disposable per-user SQL memory rows, checks list/search/cross-user mutation and separate personal memory settings. This intentionally does not claim vector or embedding performance acceptance.
 
 Extended acceptance uses a loopback MCP server with public and private connectors, deterministic external embeddings with identical vectors across users, and provider-observed reasoning_effort values for each native control option. Fixture timing is not real embedding performance. The production Tethys Search connector and NInfer behavior remain unverified.
+
+See [deployment preflight](DEPLOYMENT-PREFLIGHT.md) for redacted read-only inventory, exact NInfer source mapping, and an opt-in synthetic inference probe. Chromium fixture tests cover login, model slider and real response rendering when the complete CI passes.

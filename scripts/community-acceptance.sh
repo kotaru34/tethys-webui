@@ -87,6 +87,14 @@ second="$(python "$TETHYS_COMMUNITY_ROOT/tests/registration_memory_acceptance.py
 memory_ids="$(docker exec -i "$name" python - "$(cat "$work/accounts.json")" "$second" < "$TETHYS_COMMUNITY_ROOT/tests/seed_memory_scope.py" | tail -n 1)"
 python "$TETHYS_COMMUNITY_ROOT/tests/registration_memory_acceptance.py" check "$memory_ids"
 python "$TETHYS_COMMUNITY_ROOT/tests/mcp_vector_controls_acceptance.py" "$(cat "$work/accounts.json")" "$second"
+python "$TETHYS_COMMUNITY_ROOT/tests/browser_ui_acceptance.py"
+docker exec -i "$name" python - < "$TETHYS_COMMUNITY_ROOT/ops/inventory.py" > "$work/redacted-inventory.json"
+python - "$work/redacted-inventory.json" <<'INVENTORY'
+import json,sys
+report=json.load(open(sys.argv[1]))
+assert any(m["id"]=="tethys-ci-model" for m in report["models"])
+print("PASS read-only redacted deployment inventory")
+INVENTORY
 ''')
 p.write_text(s)
 PY
