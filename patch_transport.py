@@ -8,6 +8,8 @@ ROOT=Path(__file__).parent
 ROUTER=Path("backend/open_webui/routers/chats.py")
 MODEL=Path("backend/open_webui/models/chats.py")
 UTIL=Path("backend/open_webui/utils")
+SOCKET=Path("backend/open_webui/socket/main.py")
+MIDDLEWARE=UTIL/"middleware.py"
 def replace(s,a,b):
     if s.count(a)!=1: raise ValueError("unexpected source anchor: "+a[:100])
     return s.replace(a,b,1)
@@ -51,16 +53,71 @@ def patch_model(s):
         "                            stored['history']['messages'], incoming.get('messages') or {})}}\n"
         "                    updated['history'] = self.merge_history(stored.get('history'), chat['history'])")
     return "".join(lines[:n.lineno-1])+part+"".join(lines[n.end_lineno:])
+def patch_socket(s):
+    # Only the ordinary-chat emitter in this version. The channel emitter is a
+    # separate surface and still a rollout blocker.
+    start=s.index("async def get_event_emitter(request_info, update_db=True):")
+    end=s.index("\n\nasync def get_user_chat_session_id",start)
+    part=s[start:end]
+    part=replace(part,"    async def __event_emitter__(event_data):",
+        "    from open_webui.utils.tethys_community_projection import project_wire_event\n"
+        "    principal = await Users.get_user_by_id(request_info['user_id']) if request_info.get('user_id') else None\n"
+        "    admin_view = bool(principal and principal.role == 'admin')\n\n"
+        "    async def __event_emitter__(event_data):")
+    part=replace(part,"        if event_data.get('type') != 'chat:messages':",
+        "        visible_event = event_data if admin_view else project_wire_event(event_data)\n"
+        "        if visible_event is not None and event_data.get('type') != 'chat:messages':")
+    part=replace(part,"                    'data': event_data,\n                },\n                room=room,",
+        "                    'data': visible_event,\n                },\n                room=room,")
+    part=replace(part,"            if shared_event:\n                await sio.emit(",
+        "            # A shared room can contain both roles. Never broadcast raw\n"
+        "            # admin technical events into it. Admin own room stays raw.\n"
+        "            shared_event = project_wire_event(shared_event) if shared_event else None\n"
+        "            if shared_event:\n                await sio.emit(")
+    return s[:start]+part+s[end:]
+
+def patch_middleware(s):
+    s=replace(s,"            stream_sequence = 0\n            stream_size = 0",
+        "            from open_webui.utils.tethys_community_projection import SnapshotThrottle, project_output\n"
+        "            community_stream = getattr(user, 'role', None) != 'admin'\n"
+        "            community_throttle = SnapshotThrottle()\n\n"
+        "            async def emit_client_delta(event_data, *, force=False):\n"
+        "                if not community_stream:\n"
+        "                    await event_emitter({'type': 'response:completion', 'data': event_data})\n"
+        "                elif community_throttle.due(time.monotonic(), force):\n"
+        "                    await event_emitter({'type': 'chat:completion', 'data': {\n"
+        "                        'output': project_output(full_output()), 'sequence': event_data['sequence']}})\n\n"
+        "            stream_sequence = 0\n            stream_size = 0")
+    s=replace(s,"                            await event_emitter({'type': 'response:completion', 'data': event_data})",
+        "                            await emit_client_delta(event_data)")
+    s=replace(s,"                            await event_emitter(\n                                {\n                                    'type': 'response:completion',\n                                    'data': event_data,\n                                }\n                            )",
+        "                            await emit_client_delta(event_data, force=True)")
+    s=replace(s,"                    for event_data in events_to_emit:\n                        await event_emitter(\n                            {\n                                'type': 'response:completion',\n                                'data': event_data,\n                            }\n                        )",
+        "                    if community_stream and events_to_emit:\n"
+        "                        await emit_client_delta(events_to_emit[-1], force=True)\n"
+        "                    else:\n"
+        "                        for event_data in events_to_emit:\n"
+        "                            await emit_client_delta(event_data)")
+    return s
+
 def patch(checkout):
     raw=(checkout/ROUTER).read_bytes()
     if blob(raw)!="c9a51addec183efbe2e862f75f71d7791a4389cd":
         raise ValueError("unsupported upstream chats router")
     router=patch_router(raw.decode())
     model=patch_model((checkout/MODEL).read_text())
-    for name,value in ((ROUTER,router),(MODEL,model)):
+    socket_raw=(checkout/SOCKET).read_bytes()
+    middleware_raw=(checkout/MIDDLEWARE).read_bytes()
+    if blob(socket_raw)!="ac04f97d6d91eefe133a7a776fe1b62104f60e79":
+        raise ValueError("unsupported socket main.py")
+    if blob(middleware_raw)!="a4f5a8f1f8b05320e5dd4f1ece3ed4d367e94f61":
+        raise ValueError("unsupported middleware.py")
+    edits=((ROUTER,router),(MODEL,model),(SOCKET,patch_socket(socket_raw.decode())),
+           (MIDDLEWARE,patch_middleware(middleware_raw.decode())))
+    for name,value in edits:
         compile(value,str(name),"exec")
-    (checkout/ROUTER).write_text(router)
-    (checkout/MODEL).write_text(model)
+    for name,value in edits:
+        (checkout/name).write_text(value)
     shutil.copyfile(ROOT/"community/server_projection.py",checkout/UTIL/"tethys_community_projection.py")
     shutil.copyfile(ROOT/"community/chat_route.py",checkout/UTIL/"tethys_community_route.py")
 if __name__=="__main__":

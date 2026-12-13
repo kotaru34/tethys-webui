@@ -48,4 +48,31 @@ class ProjectionTests(unittest.TestCase):
         self.assertEqual(result["a"],self.raw)
         self.assertEqual(result["u"],incoming["u"])
         self.assertNotEqual(result["a"],incoming["a"])
+class WireTests(unittest.TestCase):
+    def test_wire_allowlist(self):
+        from community.server_projection import project_wire_event
+        raw={"type":"chat:completion","data":{"output":[
+            {"type":"reasoning","content":[{"text":"SECRET reasoning"}]},
+            {"type":"function_call","name":"search_web","arguments":"SECRET args"},
+            {"type":"message","role":"assistant","content":[{"type":"output_text","text":"answer"}]}],
+            "usage":{"SECRET":42},"context_breakdown":"SECRET context","sequence":5}}
+        before=deepcopy(raw)
+        projected=project_wire_event(raw)
+        self.assertEqual(raw,before)
+        self.assertNotIn("SECRET",json.dumps(projected))
+        self.assertEqual(projected["data"]["sequence"],5)
+        self.assertEqual(projected["data"]["output"][1]["activity"],"searching")
+        self.assertEqual(project_wire_event(projected),projected)
+        for kind in ("response:completion","execute","embeds","files","input","confirmation","notification"):
+            self.assertIsNone(project_wire_event({"type":kind,"data":{"delta":"SECRET"}}))
+        self.assertIsNone(project_wire_event({"type":"chat:completion","data":{"choices":[{"delta":{"content":"SECRET"}}]}}))
+        self.assertNotIn("SECRET",json.dumps(project_wire_event({"type":"status","data":{"description":"SECRET","done":True}})))
+    def test_throttle(self):
+        from community.server_projection import SnapshotThrottle
+        t=SnapshotThrottle(.15)
+        self.assertTrue(t.due(0))
+        self.assertFalse(t.due(.1))
+        self.assertTrue(t.due(.16))
+        self.assertTrue(t.due(.17,True))
+        self.assertFalse(t.due(.18))
 if __name__=="__main__":unittest.main()

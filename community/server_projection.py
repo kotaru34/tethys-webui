@@ -171,7 +171,7 @@ def project_chat_payload(value):
         result["history"] = history
     if isinstance(value.get("messages"), list):
         result["messages"] = [project_message(msg) for msg in value["messages"]]
-    for key in ("context_usage", "contextSummary", "summary", "todos", "stream_sequences", "response_streams"):
+    for key in ("context_usage", "contextSummary", "summary", "todos", "response_streams"):
         result.pop(key, None)
     return result
 
@@ -206,3 +206,74 @@ def preserve_canonical_assistants(stored, incoming):
         if isinstance(original, dict) and original.get("role") == "assistant":
             result[mid] = deepcopy(original)
     return result
+
+
+def project_wire_event(event):
+    """Allowlisted ordinary-chat Socket.IO payloads. Raw provider deltas never
+    cross this boundary. Persistence must use the original event, not this copy.
+
+    Snapshot conversion is done upstream where the canonical reducer is available.
+    Unsupported interactions, machine events and tool approvals are intentionally
+    not forwarded by this development slice.
+    """
+    if not isinstance(event,dict) or not isinstance(event.get("data"),dict):
+        return None
+    kind,data=event.get("type"),event["data"]
+    if kind=="chat:completion":
+        if not isinstance(data.get("output"),list) and not data.get("done") and not data.get("error"):
+            return None
+        # The content-only path is accepted only for a complete message, never
+        # an incremental fragment where a hidden tag could straddle chunks.
+        safe=project_completion_snapshot(event)
+        if safe is None:return None
+        body=safe["data"]
+        if not isinstance(data.get("output"),list) and data.get("done") is not True:
+            body.pop("content",None)
+        for key in ("done","sequence","finish_reason"):
+            if key in body and not (
+                (key=="done" and type(body[key]) is bool) or
+                (key=="sequence" and type(body[key]) is int) or
+                (key=="finish_reason" and body[key] in ("stop","length","tool_calls","content_filter"))
+            ):
+                body.pop(key,None)
+        if type(data.get("has_upcoming_reply")) is bool:body["has_upcoming_reply"]=data["has_upcoming_reply"]
+        return safe
+    if kind in ("source","citation"):
+        entries=project_sources([data])
+        if not entries:return None
+        first=entries[0]
+        # Preserve the source's document positions without retaining fetched text.
+        first["document"]=[d for entry in entries for d in entry["document"]]
+        first["metadata"]=[m for entry in entries for m in entry["metadata"]]
+        numbers=[n for entry in entries for n in entry.get("citation_ids",[])]
+        if len(numbers)==len(first["document"]):first["citation_ids"]=numbers
+        else:first.pop("citation_ids",None)
+        return {"type":kind,"data":first}
+    if kind=="chat:message:error":
+        return {"type":kind,"data":{"error":{"content":"The response could not be completed."},"done":True}}
+    if kind=="status":
+        return {"type":kind,"data":{"description":"Working…","done":data.get("done") is True}}
+    if kind=="chat:active":
+        return {"type":kind,"data":{"active":data.get("active") is True,"pending_approval":False}}
+    if kind in ("chat:runs:cancel","chat:access","chat:list"):
+        return {"type":kind,"data":{}}
+    if kind=="chat:message:follow_ups":
+        return {"type":kind,"data":{"follow_ups":[public_text(x) for x in data.get("follow_ups",[]) if isinstance(x,str)] if isinstance(data.get("follow_ups"),list) else []}}
+    if kind=="chat:messages":
+        # The native handler merges a history map. No raw extra fields are needed.
+        messages=data.get("messages")
+        if not isinstance(messages,dict):return None
+        return {"type":kind,"data":{"messages":{k:project_message(v) for k,v in messages.items()},
+                                   "currentId":data.get("currentId")}}
+    return None
+
+class SnapshotThrottle:
+    """Bound full-snapshot construction frequency, not provider speed."""
+    def __init__(self,interval=0.15):
+        self.interval=interval
+        self.last=None
+    def due(self,now,force=False):
+        if force or self.last is None or now-self.last>=self.interval:
+            self.last=now
+            return True
+        return False
