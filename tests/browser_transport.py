@@ -2,7 +2,7 @@
 import json,threading,uuid,time
 import socketio
 
-def complete_browser(base,call,token,model,*,prompt="synthetic fixture only",answer="fixture answer",admin=False):
+def complete_browser(base,call,token,model,*,prompt="synthetic fixture only",answer="fixture answer",admin=False,extra=None):
     client=socketio.Client(reconnection=False,request_timeout=15)
     received=[]
     done=threading.Event()
@@ -21,6 +21,7 @@ def complete_browser(base,call,token,model,*,prompt="synthetic fixture only",ans
               "messages":[{"role":"user","content":prompt}],
               "user_message":{"role":"user","id":uid,"content":prompt,"parentId":None,
                               "childrenIds":[mid],"timestamp":int(time.time())}}
+        body.update(extra or {})
         if not admin:
             for change in ({"model":"not-the-community-model"},{"tool_ids":["server:mcp:private-fixture"]},{"tools":[]}):
                 call("/api/chat/completions",token,{**body,**change},expected=403)

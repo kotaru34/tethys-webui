@@ -6,7 +6,18 @@ tag="$2"
 # Keep the pinned analytics repository clean: run a disposable copy of its
 # existing fixture script with our additional checks before its cleanup trap.
 tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
+pids=()
+cleanup(){ for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done; rm -rf "$tmp"; }
+trap cleanup EXIT
+python "$root/tests/mcp_fixture.py" > "$tmp/mcp-public.log" 2>&1 & pids+=("$!")
+python "$root/tests/mcp_fixture.py" private > "$tmp/mcp-private.log" 2>&1 & pids+=("$!")
+for port in 18082 18083; do
+  for i in $(seq 1 50); do
+    if curl -s -o /dev/null "http://127.0.0.1:$port/mcp"; then break; fi
+    sleep .2
+  done
+  curl -s -o /dev/null "http://127.0.0.1:$port/mcp"
+done
 cp -a "$build/analytics/." "$tmp/"
 cp "$root/tests/browser_transport.py" "$tmp/tests/browser_transport.py"
 cp "$root/tests/tool_roundtrip_provider.py" "$tmp/tests/tool_roundtrip_provider.py"
@@ -23,6 +34,19 @@ s=s.replace(a,'''            from tool_roundtrip_provider import handle_tool_fix
                     chunk(choices=[],usage=USAGE,timings=TIMINGS)
                 self.wfile.write(b"data: [DONE]\\n\\n");self.wfile.flush()
                 return
+'''+a)
+a='        if self.path!="/v1/chat/completions":'
+if s.count(a)!=1:raise SystemExit("embedding fixture anchor changed")
+s=s.replace(a,'''        if self.path=="/v1/embeddings":
+            payload=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            values=payload["input"]
+            if isinstance(values,str):values=[values]
+            # Deliberately identical embeddings: isolation must come from the collection,
+            # not semantic dissimilarity of the test data.
+            self.output({"object":"list","model":payload.get("model","fixture-embedding"),
+                         "data":[{"object":"embedding","index":i,"embedding":[1.0,0.0,0.0,0.0]} for i in range(len(values))],
+                         "usage":{"prompt_tokens":1,"total_tokens":1}})
+            return
 '''+a)
 p.write_text(s)
 PY
@@ -62,6 +86,7 @@ docker exec -i "$name" python - "$chat_id" "$message_id" < "$TETHYS_COMMUNITY_RO
 second="$(python "$TETHYS_COMMUNITY_ROOT/tests/registration_memory_acceptance.py" setup)"
 memory_ids="$(docker exec -i "$name" python - "$(cat "$work/accounts.json")" "$second" < "$TETHYS_COMMUNITY_ROOT/tests/seed_memory_scope.py" | tail -n 1)"
 python "$TETHYS_COMMUNITY_ROOT/tests/registration_memory_acceptance.py" check "$memory_ids"
+python "$TETHYS_COMMUNITY_ROOT/tests/mcp_vector_controls_acceptance.py" "$(cat "$work/accounts.json")" "$second"
 ''')
 p.write_text(s)
 PY
@@ -73,7 +98,7 @@ p=Path(sys.argv[1])
 s=p.read_text()
 a="-e ENABLE_OPENAI_API=true"
 if s.count(a)!=1:raise SystemExit("fixture environment anchor changed")
-s=s.replace(a,"-e TETHYS_COMMUNITY_MODEL_ID=tethys-ci-model "+a)
+s=s.replace(a,"-e TETHYS_COMMUNITY_MODEL_ID=tethys-ci-model -e 'TETHYS_COMMUNITY_SEARCH_TOOL_IDS=[\"server:mcp:public-fixture\"]' "+a)
 p.write_text(s)
 PY
 bash "$tmp/scripts/container-acceptance.sh" "$build" "$tag"
