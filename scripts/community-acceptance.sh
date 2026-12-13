@@ -87,6 +87,7 @@ second="$(python "$TETHYS_COMMUNITY_ROOT/tests/registration_memory_acceptance.py
 memory_ids="$(docker exec -i "$name" python - "$(cat "$work/accounts.json")" "$second" < "$TETHYS_COMMUNITY_ROOT/tests/seed_memory_scope.py" | tail -n 1)"
 python "$TETHYS_COMMUNITY_ROOT/tests/registration_memory_acceptance.py" check "$memory_ids"
 python "$TETHYS_COMMUNITY_ROOT/tests/mcp_vector_controls_acceptance.py" "$(cat "$work/accounts.json")" "$second"
+python "$TETHYS_COMMUNITY_ROOT/tests/native_search_acceptance.py" "$(cat "$work/accounts.json")" "$second"
 python "$TETHYS_COMMUNITY_ROOT/tests/browser_ui_acceptance.py"
 docker exec -i "$name" python - < "$TETHYS_COMMUNITY_ROOT/ops/inventory.py" > "$work/redacted-inventory.json"
 python - "$work/redacted-inventory.json" <<'INVENTORY'
@@ -106,7 +107,9 @@ p=Path(sys.argv[1])
 s=p.read_text()
 a="-e ENABLE_OPENAI_API=true"
 if s.count(a)!=1:raise SystemExit("fixture environment anchor changed")
-s=s.replace(a,"-e TETHYS_COMMUNITY_MODEL_ID=tethys-ci-model -e 'TETHYS_COMMUNITY_SEARCH_TOOL_IDS=[\"server:mcp:public-fixture\"]' "+a)
+import hashlib,os
+digest=hashlib.sha256((Path(os.environ["TETHYS_COMMUNITY_ROOT"])/"tests/native_search_fixture.py").read_bytes()).hexdigest()
+s=s.replace(a,"-e TETHYS_COMMUNITY_SEARCH_NATIVE_ID=public_search_fixture -e TETHYS_COMMUNITY_SEARCH_NATIVE_SHA256="+digest+" -e TETHYS_COMMUNITY_MODEL_ID=tethys-ci-model -e 'TETHYS_COMMUNITY_SEARCH_TOOL_IDS=[\"server:mcp:public-fixture\"]' "+a)
 p.write_text(s)
 PY
 bash "$tmp/scripts/container-acceptance.sh" "$build" "$tag"

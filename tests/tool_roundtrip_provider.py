@@ -22,6 +22,24 @@ def handle_tool_fixture(payload,chunk):
         chunk(choices=[{"index":0,"delta":{},"finish_reason":"stop"}])
         return True
     for m in messages:
+        if isinstance(m,dict) and m.get("role")=="user" and str(m.get("content","")).startswith("TETHYS_NATIVE_SEARCH_FIXTURE:"):
+            _,profile,expected=str(m["content"]).split(":",2)
+            names={x.get("function",{}).get("name") for x in payload.get("tools",[]) if isinstance(x,dict)}
+            if expected=="denied" and "unsafe_fixture" in names:
+                answer="Unsafe tool exposed"
+            elif any(x.get("role")=="tool" for x in messages if isinstance(x,dict)):
+                result=" ".join(str(x.get("content")) for x in messages if x.get("role")=="tool")
+                ok=("profile_not_allowed" in result and "TETHYS_NATIVE_EXECUTED_" not in result) if expected=="denied" else ("TETHYS_NATIVE_EXECUTED_"+profile in result)
+                answer="Native search fixture accepted." if ok else "Native search fixture mismatch."
+            elif "search_web" in names:
+                chunk(choices=[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"native-search-fixture-call","type":"function","function":{"name":"search_web","arguments":__import__("json").dumps({"query":"fixture","profile":profile})}}]},"finish_reason":None}])
+                chunk(choices=[{"index":0,"delta":{},"finish_reason":"tool_calls"}])
+                return True
+            else:answer="Native search unavailable: "+",".join(sorted(n for n in names if isinstance(n,str)))
+            chunk(choices=[{"index":0,"delta":{"content":answer},"finish_reason":None}])
+            chunk(choices=[{"index":0,"delta":{},"finish_reason":"stop"}])
+            return True
+    for m in messages:
         if isinstance(m,dict) and m.get("role")=="user" and str(m.get("content","")).startswith("TETHYS_CONTROL_FIXTURE:"):
             expected=str(m["content"]).split(":",1)[1]
             answer="Control fixture accepted." if payload.get("reasoning_effort")==expected else "Control fixture mismatch."
