@@ -137,7 +137,7 @@ def project_message(message):
     if not isinstance(message, dict) or message.get("role") != "assistant":
         return deepcopy(message)
     result = _pick(message, ("id", "parentId", "childrenIds", "user_id", "role", "model",
-                            "modelName", "timestamp", "done", "followUps", "annotation"))
+                            "modelName", "timestamp", "done", "followUps"))
     output = project_output(message.get("output"))
     if output:
         result["output"] = output
@@ -171,7 +171,8 @@ def project_chat_payload(value):
         result["history"] = history
     if isinstance(value.get("messages"), list):
         result["messages"] = [project_message(msg) for msg in value["messages"]]
-    result.pop("context_usage", None)
+    for key in ("context_usage", "contextSummary", "summary", "todos", "stream_sequences", "response_streams"):
+        result.pop(key, None)
     return result
 
 def project_completion_snapshot(event):

@@ -29,5 +29,6 @@ if overlap:
 for overlay in (a,b):
     shutil.copytree(overlay,work/"upstream",dirs_exist_ok=True)
 PY
-python3 -m compileall -q "$work/analytics-overlay"
+python3 "$root/patch_transport.py" "$work/upstream"
+python3 -m compileall -q "$work/analytics-overlay" "$work/upstream/backend/open_webui/utils/tethys_community_projection.py" "$work/upstream/backend/open_webui/utils/tethys_community_route.py"
 git -C "$work/upstream" diff --exit-code -- LICENSE

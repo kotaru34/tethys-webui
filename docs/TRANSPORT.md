@@ -11,3 +11,6 @@ Observed v0.14.0 integration points:
 - backend/open_webui/main.py direct chat completion endpoints also require an explicit policy.
 
 Next integration tests must exercise the actual HTTP and Socket.IO transports with synthetic markers, including reload, abort, continuation, direct API, shared chats, exports, and role changes. Confirm full canonical context survives client history updates. The current projection intentionally does not promise arbitrary payload sanitization or SSRF protection.
+
+## Saved-chat HTTP slice
+The combined preview now projects ChatResponse and ChatAccessResponse JSON after FastAPI authorization/serialization, plus own NDJSON export. A second-stage patch composes with the pinned analytics models/chats.py and protects existing assistant rows inside its transaction; direct assistant text edits are rejected for regular users. The isolated fixture tests the real HTTP responses and verifies canonical markers from inside the disposable container. This does not yet cover WebSocket, direct completions, search snippets, chat stats exports, or other routes; production remains blocked.

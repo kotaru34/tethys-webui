@@ -20,5 +20,5 @@ jobs:
           test "$(docker image inspect tethys-webui:ci --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')" = "$GITHUB_SHA"
           test "$(docker image inspect tethys-webui:ci --format '{{ index .Config.Labels "org.tethys.analytics.revision" }}')" = "$(cat analytics.lock)"
           test "$(docker run --rm --entrypoint sh tethys-webui:ci -c 'printf %s "$WEBUI_BUILD_HASH"')" = "$GITHUB_SHA"
-      - name: Re-run analytics isolated acceptance on combined image
-        run: bash "$RUNNER_TEMP/combined-build/analytics/scripts/container-acceptance.sh" "$RUNNER_TEMP/combined-build" tethys-webui:ci
+      - name: Run analytics and saved-chat HTTP acceptance
+        run: bash scripts/community-acceptance.sh "$RUNNER_TEMP/combined-build" tethys-webui:ci
