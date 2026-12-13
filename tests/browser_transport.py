@@ -2,7 +2,7 @@
 import json,threading,uuid,time
 import socketio
 
-def complete_browser(base,call,token,model):
+def complete_browser(base,call,token,model,*,prompt="synthetic fixture only",answer="fixture answer",admin=False):
     client=socketio.Client(reconnection=False,request_timeout=15)
     received=[]
     done=threading.Event()
@@ -18,20 +18,22 @@ def complete_browser(base,call,token,model):
     client.connect(base,auth={"token":token},transports=["websocket"],socketio_path="ws/socket.io",wait_timeout=20)
     try:
         body={"model":model,"stream":True,"session_id":client.get_sid("/"),"parent_id":None,"id":mid,
-              "messages":[{"role":"user","content":"synthetic fixture only"}],
-              "user_message":{"role":"user","id":uid,"content":"synthetic fixture only","parentId":None,
+              "messages":[{"role":"user","content":prompt}],
+              "user_message":{"role":"user","id":uid,"content":prompt,"parentId":None,
                               "childrenIds":[mid],"timestamp":int(time.time())}}
-        for change in ({"model":"not-the-community-model"},{"tool_ids":["server:mcp:private-fixture"]},{"tools":[]}):
-            call("/api/chat/completions",token,{**body,**change},expected=403)
-        assert [x["id"] for x in call("/api/models",token)["data"]]==[model]
+        if not admin:
+            for change in ({"model":"not-the-community-model"},{"tool_ids":["server:mcp:private-fixture"]},{"tools":[]}):
+                call("/api/chat/completions",token,{**body,**change},expected=403)
+            assert [x["id"] for x in call("/api/models",token)["data"]]==[model]
         res=call("/api/chat/completions",token,body)
         assert res.get("run_ids"),res
         assert done.wait(60),"No final browser chat event"
         wire=json.dumps(received)
-        assert "fixture answer" in wire,wire[:500]
-        assert not any((p.get("data") or {}).get("type")=="response:completion" for p in received),wire[:500]
+        assert answer in wire,wire[:500]
+        if not admin:
+            assert not any((p.get("data") or {}).get("type")=="response:completion" for p in received),wire[:500]
         saved=call("/api/v1/chats/"+res["chat_id"],token)
-        assert "fixture answer" in json.dumps(saved)
+        assert answer in json.dumps(saved)
         # Wait until final accounting/cleanup, not just the completion event.
         deadline=time.monotonic()+15
         while time.monotonic()<deadline:
@@ -39,4 +41,5 @@ def complete_browser(base,call,token,model):
                 break
             time.sleep(.2)
         else:raise AssertionError("Browser chat run did not finish")
+        return {"chat_id":res["chat_id"],"message_id":mid,"wire":wire,"saved":saved}
     finally:client.disconnect()

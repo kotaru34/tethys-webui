@@ -12,11 +12,39 @@ SOCKET=Path("backend/open_webui/socket/main.py")
 MIDDLEWARE=UTIL/"middleware.py"
 MAIN=Path("backend/open_webui/main.py")
 TOOLS=UTIL/"tools.py"
+ROUTER_DIR=Path("backend/open_webui/routers")
 def replace(s,a,b):
     if s.count(a)!=1: raise ValueError("unexpected source anchor: "+a[:100])
     return s.replace(a,b,1)
 def blob(raw):
     return hashlib.sha1(f"blob {len(raw)}\0".encode()+raw).hexdigest()
+def admin_routes(s, routes):
+    """Attach HTTP-only admin dependencies to exact pinned route decorators."""
+    edits=[]
+    for node in ast.walk(ast.parse(s)):
+        if not isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef)):continue
+        for d in node.decorator_list:
+            if not isinstance(d,ast.Call) or not isinstance(d.func,ast.Attribute) or not isinstance(d.func.value,ast.Name) or d.func.value.id!="router":continue
+            if not d.args or not isinstance(d.args[0],ast.Constant) or not isinstance(d.args[0].value,str):continue
+            key=(d.func.attr,d.args[0].value)
+            if key not in routes:continue
+            if any(k.arg=="dependencies" for k in d.keywords):raise ValueError("unexpected existing route dependency")
+            edits.append((d.end_lineno,d.end_col_offset,key))
+    if {key for _,_,key in edits}!=set(routes):raise ValueError("missing admin route anchors")
+    lines=s.splitlines(keepends=True)
+    for line,col,key in sorted(edits,reverse=True):
+        row=lines[line-1]
+        if row[col-1]!=")":raise ValueError("route delimiter")
+        before=row[:col-1]
+        # Most declarations are on one line; multiline declarations already
+        # use trailing commas. Insert the keyword before the closing paren.
+        if before.strip():
+            sep="" if before.rstrip().endswith(",") else ", "
+            lines[line-1]=before+sep+"dependencies=[Depends(get_admin_user)]"+row[col-1:]
+        else:
+            lines[line-1]=before+"    dependencies=[Depends(get_admin_user)],\n"+row
+    return "".join(lines)
+
 def patch_router(s):
     s=replace(s,"router = APIRouter()",
         "from open_webui.utils.tethys_community_route import CommunityChatRoute\n"
@@ -38,6 +66,13 @@ def patch_router(s):
         "    if user.role != 'admin' and message and message.get('role') == 'assistant' and form_data.content is not None:\n"
         "        raise HTTPException(403, 'Assistant messages are read-only')\n"
         "    updates = {}\n    if form_data.content is not None:")
+    s=admin_routes(s, {
+        ("get","/stats/export"),("get","/stats/export/{chat_id}"),("get","/{id}/search/snippet"),
+        ("post","/import"),("get","/share/{share_id}"),("get","/shared"),
+        ("post","/{id}/share"),("post","/{id}/clone/shared"),("post","/{id}/fork"),
+        ("post","/shared/{id}/access/update"),("get","/shared/{id}/access"),
+        ("post","/{id}/messages/{message_id}/event"),("post","/{id}/compact"),
+    })
     return s
 def patch_model(s):
     # This file is already modified by the analytics overlay. Scope exact anchors
@@ -155,6 +190,28 @@ def patch_tools(s):
         "        tools_dict = {name: value for name, value in tools_dict.items() if name in BUILTINS}\n"
         "    for func in builtin_functions:\n        callable =")
 
+def patch_discovery(s, name):
+    if name=="tools":
+        s=replace(s,"    if query:\n        q = query.casefold()",
+            "    if user.role != 'admin':\n"
+            "        from open_webui.utils.tethys_community_access import search_tool_ids\n"
+            "        tools = [tool for tool in tools if tool.id in search_tool_ids()]\n"
+            "    if query:\n        q = query.casefold()")
+    elif name=="functions":
+        s=replace(s,"    if not ENABLE_FUNCTIONS:\n        return []\n\n    return await Functions.get_functions(db=db)",
+            "    if user.role != 'admin' or not ENABLE_FUNCTIONS:\n        return []\n\n    return await Functions.get_functions(db=db)")
+    # Workspace curation and low-level tool execution are admin-only.
+    exceptions={"tools":{("get","/")},"functions":{("get","/")},
+                "models":{("get","/model/profile/image")}}[name]
+    routes=set()
+    for node in ast.walk(ast.parse(s)):
+        if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef)):
+            for d in node.decorator_list:
+                if isinstance(d,ast.Call) and isinstance(d.func,ast.Attribute) and isinstance(d.func.value,ast.Name) and d.func.value.id=="router" and d.args and isinstance(d.args[0],ast.Constant) and isinstance(d.args[0].value,str):
+                    key=(d.func.attr,d.args[0].value)
+                    if key not in exceptions:routes.add(key)
+    return admin_routes(s,routes)
+
 def patch(checkout):
     raw=(checkout/ROUTER).read_bytes()
     if blob(raw)!="c9a51addec183efbe2e862f75f71d7791a4389cd":
@@ -169,6 +226,11 @@ def patch(checkout):
         raise ValueError("unsupported middleware.py")
     edits=((ROUTER,router),(MODEL,model),(SOCKET,patch_socket(socket_raw.decode())),
            (MIDDLEWARE,patch_middleware(middleware_raw.decode())),(MAIN,patch_main((checkout/MAIN).read_text())),(TOOLS,patch_tools((checkout/TOOLS).read_text())))
+    for name,expected in (("tools","656d914b8692bb641515b13b39bd2c983801b300"),("models","3a4eff2cefccd99feed91743054aefe8af109639"),("functions","56f6c6ad10af5ac67c1e06631eab1acd29e01124")):
+        path=ROUTER_DIR/(name+".py")
+        raw=(checkout/path).read_bytes()
+        if blob(raw)!=expected:raise ValueError("unsupported discovery router "+name)
+        edits+=((path,patch_discovery(raw.decode(),name)),)
     for name,value in edits:
         compile(value,str(name),"exec")
     for name,value in edits:
