@@ -23,6 +23,7 @@ test('legacy nested and incomplete technical blocks',()=>{
     assert.equal(publicText('a<details type="reasoning">secret<details>nested</details></details>b'),'ab');
     assert.equal(publicText('a<think>secret'),'a');
     assert.equal(publicText('a<thi'),'a');
+    assert.equal(publicText('a<details type="reasoning"'),'a');
     assert.equal(publicText('a<THINK>secret</THINK>b'),'ab');
     assert.equal(publicText('normal text'),'normal text');
 });

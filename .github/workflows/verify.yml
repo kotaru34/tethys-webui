@@ -15,6 +15,7 @@ jobs:
         with:
           node-version: '22'
       - run: node --test tests/presentation.test.mjs
+      - run: python -m unittest discover -s tests -p 'test_*.py' -v
       - name: Fetch and compose exact overlays
         run: |
           git clone --depth=1 --branch v0.14.0 https://github.com/open-webui/open-webui.git "$RUNNER_TEMP/owui"

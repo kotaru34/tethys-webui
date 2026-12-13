@@ -10,3 +10,5 @@ python patch_community.py /path/to/clean/owui /path/to/new-overlay
 ```
 
 Overlay never changes the source tree. No production secrets, database, network addresses or account data belong here. Preserve upstream license, branding and notices.
+
+Server projection primitives and transaction-local write-guard tests are developed separately; not connected to the transport yet. See [transport integration notes](docs/TRANSPORT.md).

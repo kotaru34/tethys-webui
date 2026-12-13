@@ -15,8 +15,8 @@ export function publicText(value){
     if(!stack.length)out+=text.slice(cursor);
     // Hide an incomplete opening tag during streaming.
     const last=out.lastIndexOf('<');
-    if(last>=0 && /^<\/?[a-z_]*$/i.test(out.slice(last))){
-        const suffix=out.slice(last).replace(/^<\/?/,'').toLowerCase();
+    if(last>=0 && /^<\/?[a-z_]*(?:\s+[^>]*)?$/i.test(out.slice(last))){
+        const suffix=out.slice(last).replace(/^<\/?/,'').split(/\s/,1)[0].toLowerCase();
         if(['details','think','analysis','reasoning','tool_calls'].some(t=>t.startsWith(suffix)))out=out.slice(0,last);
     }
     return out;
@@ -43,6 +43,7 @@ export function projectPresentation(message){
     let activity='working';
     const current=intermediate.at(-1);
     if(message?.done)activity='complete';
+    else if(current?.type==='tethys:progress'&&['working','thinking','searching','reading','memory'].includes(current.activity))activity=current.activity;
     else if(current?.type==='reasoning')activity='thinking';
     else if(current?.type==='web_search_call'||search.has(current?.name))activity='searching';
     else if(fetchPage.has(current?.name))activity='reading';
