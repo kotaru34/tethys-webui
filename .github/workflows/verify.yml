@@ -1,0 +1,40 @@
+name: Verify community preview
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tests/presentation.test.mjs
+      - name: Fetch and compose exact overlays
+        run: |
+          git clone --depth=1 --branch v0.14.0 https://github.com/open-webui/open-webui.git "$RUNNER_TEMP/owui"
+          test "$(git -C "$RUNNER_TEMP/owui" rev-parse HEAD)" = f8e9e6cef585b4bb83029d717ac4bef47ddb2a28
+          git clone --no-checkout https://github.com/kotaru34/tethys-persistent-analytics.git "$RUNNER_TEMP/analytics"
+          git -C "$RUNNER_TEMP/analytics" checkout e3d7849a7d700b0caad1b4dca98a97164a1c066d
+          python "$RUNNER_TEMP/analytics/patch_v2.py" "$RUNNER_TEMP/owui" "$RUNNER_TEMP/analytics-overlay"
+          python patch_community.py "$RUNNER_TEMP/owui" "$RUNNER_TEMP/community-overlay"
+          cp -a "$RUNNER_TEMP/analytics-overlay/." "$RUNNER_TEMP/owui/"
+          cp -a "$RUNNER_TEMP/community-overlay/." "$RUNNER_TEMP/owui/"
+          python -m compileall -q "$RUNNER_TEMP/analytics-overlay"
+      - name: Compile composed Svelte views
+        working-directory: ${{ runner.temp }}/owui
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import { compile } from 'svelte/compiler';
+          for (const path of ['src/lib/components/chat/Messages/ResponseMessage.svelte','src/lib/components/admin/Analytics/Dashboard.svelte','src/lib/components/tethys/NativeAccountAnalytics.svelte','src/lib/components/tethys/NativeEnergy.svelte','src/lib/components/tethys/NativePerformance.svelte']) {
+            compile(fs.readFileSync(path,'utf8'),{filename:path,generate:'client'});
+            console.log('compiled',path);
+          }
+          JS
