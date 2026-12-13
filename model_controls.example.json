@@ -1,0 +1,35 @@
+{
+  "model_controls": {
+    "thinking": {
+      "display": "slider",
+      "label": "Thinking",
+      "default": "fast",
+      "options": {
+        "instant": {
+          "label": "Instant",
+          "params": {
+            "reasoning_effort": "none"
+          }
+        },
+        "fast": {
+          "label": "Fast",
+          "params": {
+            "reasoning_effort": "low"
+          }
+        },
+        "medium": {
+          "label": "Medium",
+          "params": {
+            "reasoning_effort": "medium"
+          }
+        },
+        "xhigh": {
+          "label": "XHigh",
+          "params": {
+            "reasoning_effort": "xhigh"
+          }
+        }
+      }
+    }
+  }
+}

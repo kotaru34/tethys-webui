@@ -21,6 +21,9 @@ def complete_browser(base,call,token,model):
               "messages":[{"role":"user","content":"synthetic fixture only"}],
               "user_message":{"role":"user","id":uid,"content":"synthetic fixture only","parentId":None,
                               "childrenIds":[mid],"timestamp":int(time.time())}}
+        for change in ({"model":"not-the-community-model"},{"tool_ids":["server:mcp:private-fixture"]},{"tools":[]}):
+            call("/api/chat/completions",token,{**body,**change},expected=403)
+        assert [x["id"] for x in call("/api/models",token)["data"]]==[model]
         res=call("/api/chat/completions",token,body)
         assert res.get("run_ids"),res
         assert done.wait(60),"No final browser chat event"

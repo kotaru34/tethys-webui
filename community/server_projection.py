@@ -216,9 +216,14 @@ def project_wire_event(event):
     Unsupported interactions, machine events and tool approvals are intentionally
     not forwarded by this development slice.
     """
-    if not isinstance(event,dict) or not isinstance(event.get("data"),dict):
+    if not isinstance(event,dict):
         return None
-    kind,data=event.get("type"),event["data"]
+    kind=event.get("type")
+    if kind in ("chat:runs:cancel","chat:access","chat:list"):
+        return {"type":kind,"data":{}}
+    if not isinstance(event.get("data"),dict):
+        return None
+    data=event["data"]
     if kind=="chat:completion":
         if not isinstance(data.get("output"),list) and not data.get("done") and not data.get("error"):
             return None
@@ -255,8 +260,6 @@ def project_wire_event(event):
         return {"type":kind,"data":{"description":"Working…","done":data.get("done") is True}}
     if kind=="chat:active":
         return {"type":kind,"data":{"active":data.get("active") is True,"pending_approval":False}}
-    if kind in ("chat:runs:cancel","chat:access","chat:list"):
-        return {"type":kind,"data":{}}
     if kind=="chat:message:follow_ups":
         return {"type":kind,"data":{"follow_ups":[public_text(x) for x in data.get("follow_ups",[]) if isinstance(x,str)] if isinstance(data.get("follow_ups"),list) else []}}
     if kind=="chat:messages":

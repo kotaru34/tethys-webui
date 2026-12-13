@@ -7,6 +7,7 @@ from fastapi import Depends, HTTPException, Request
 from open_webui.utils.auth import get_verified_user
 from open_webui.socket.main import get_user_id_from_session_pool
 from open_webui.models.chats import Chats
+from .tethys_community_access import allowed_model
 
 def valid_browser_shape(body):
     if not isinstance(body,dict):
@@ -38,7 +39,7 @@ async def require_browser_chat(request:Request,user=Depends(get_verified_user)):
     if user.role=="admin":
         return
     body=await request.json()
-    if not valid_browser_shape(body):
+    if not valid_browser_shape(body) or not allowed_model(body.get("model")):
         raise HTTPException(403,"Use the standard saved chat.")
     if await get_user_id_from_session_pool(body["session_id"])!=user.id:
         raise HTTPException(403,"An authenticated chat session is required.")

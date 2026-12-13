@@ -11,6 +11,7 @@ UTIL=Path("backend/open_webui/utils")
 SOCKET=Path("backend/open_webui/socket/main.py")
 MIDDLEWARE=UTIL/"middleware.py"
 MAIN=Path("backend/open_webui/main.py")
+TOOLS=UTIL/"tools.py"
 def replace(s,a,b):
     if s.count(a)!=1: raise ValueError("unexpected source anchor: "+a[:100])
     return s.replace(a,b,1)
@@ -99,6 +100,18 @@ def patch_middleware(s):
         "                    else:\n"
         "                        for event_data in events_to_emit:\n"
         "                            await emit_client_delta(event_data)")
+    s=replace(s,"        tool_ids = metadata.get('tool_ids', None)\n        log.debug('tool_ids=%r', tool_ids)",
+        "        tool_ids = metadata.get('tool_ids', None)\n"
+        "        if user.role != 'admin':\n"
+        "            from open_webui.utils.tethys_community_access import search_tool_ids\n"
+        "            tool_ids = search_tool_ids()\n"
+        "            metadata['tool_ids'] = tool_ids\n"
+        "        log.debug('tool_ids=%r', tool_ids)")
+    s=replace(s,"    machine_id = machine_id or legacy_machine_id\n    if not ENABLE_TOOL_SERVERS:",
+        "    machine_id = machine_id or legacy_machine_id\n"
+        "    if user.role != 'admin':\n"
+        "        machine_id = None\n"
+        "    if not ENABLE_TOOL_SERVERS:")
     return s
 
 def patch_main(s):
@@ -117,7 +130,30 @@ def patch_main(s):
                   "/api/chat/actions/{action_id}","/api/v1/chats/{id}/messages/{message_id}/resolve",
                   "/api/v1/chats/{chat_id:path}/runs/resume"):
         s=replace(s,f"@app.post('{route}')",f"@app.post('{route}', dependencies=[Depends(get_admin_user)])")
+    s=replace(s,"    model_id = form_data.get('model', None)\n    set_audit_model(model_id)",
+        "    if user.role != 'admin' and getattr(request.state, 'internal', False) is not True:\n"
+        "        from open_webui.utils.tethys_community_access import normalize_browser_payload\n"
+        "        try:\n"
+        "            form_data = normalize_browser_payload(form_data)\n"
+        "        except ValueError as exc:\n"
+        "            raise HTTPException(403, str(exc)) from None\n"
+        "    model_id = form_data.get('model', None)\n    set_audit_model(model_id)")
+    s=replace(s,"    machine_id = machine_id or terminal_id\n    if machine_id:\n        from open_webui.utils.agents.discovery",
+        "    machine_id = machine_id or terminal_id\n"
+        "    if user.role != 'admin':\n"
+        "        from open_webui.utils.tethys_community_access import public_model_list\n"
+        "        models = public_model_list(models)\n"
+        "        machine_id = None\n"
+        "    if machine_id:\n        from open_webui.utils.agents.discovery")
     return s
+
+def patch_tools(s):
+    return replace(s,"    for func in builtin_functions:\n        callable =",
+        "    if user.get('role') != 'admin':\n"
+        "        from open_webui.utils.tethys_community_access import BUILTINS\n"
+        "        builtin_functions = [func for func in builtin_functions if func.__name__ in BUILTINS]\n"
+        "        tools_dict = {name: value for name, value in tools_dict.items() if name in BUILTINS}\n"
+        "    for func in builtin_functions:\n        callable =")
 
 def patch(checkout):
     raw=(checkout/ROUTER).read_bytes()
@@ -132,7 +168,7 @@ def patch(checkout):
     if blob(middleware_raw)!="a4f5a8f1f8b05320e5dd4f1ece3ed4d367e94f61":
         raise ValueError("unsupported middleware.py")
     edits=((ROUTER,router),(MODEL,model),(SOCKET,patch_socket(socket_raw.decode())),
-           (MIDDLEWARE,patch_middleware(middleware_raw.decode())),(MAIN,patch_main((checkout/MAIN).read_text())))
+           (MIDDLEWARE,patch_middleware(middleware_raw.decode())),(MAIN,patch_main((checkout/MAIN).read_text())),(TOOLS,patch_tools((checkout/TOOLS).read_text())))
     for name,value in edits:
         compile(value,str(name),"exec")
     for name,value in edits:
@@ -140,6 +176,7 @@ def patch(checkout):
     shutil.copyfile(ROOT/"community/server_projection.py",checkout/UTIL/"tethys_community_projection.py")
     shutil.copyfile(ROOT/"community/chat_route.py",checkout/UTIL/"tethys_community_route.py")
     shutil.copyfile(ROOT/"community/http_policy.py",checkout/UTIL/"tethys_community_http.py")
+    shutil.copyfile(ROOT/"community/access_policy.py",checkout/UTIL/"tethys_community_access.py")
 if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("checkout",type=Path)
     patch(p.parse_args().checkout)

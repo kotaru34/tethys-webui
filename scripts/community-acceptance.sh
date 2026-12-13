@@ -43,4 +43,14 @@ docker exec -i "$name" python - "$chat_id" "$message_id" < "$TETHYS_COMMUNITY_RO
 p.write_text(s)
 PY
 export TETHYS_COMMUNITY_ROOT="$root"
+python3 - "$tmp/scripts/container-acceptance.sh" <<'PY'
+from pathlib import Path
+import sys
+p=Path(sys.argv[1])
+s=p.read_text()
+a="-e ENABLE_OPENAI_API=true"
+if s.count(a)!=1:raise SystemExit("fixture environment anchor changed")
+s=s.replace(a,"-e TETHYS_COMMUNITY_MODEL_ID=tethys-ci-model "+a)
+p.write_text(s)
+PY
 bash "$tmp/scripts/container-acceptance.sh" "$build" "$tag"

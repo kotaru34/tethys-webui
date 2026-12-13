@@ -1,0 +1,9 @@
+# Community configuration — staged, not deployed
+
+Set `TETHYS_COMMUNITY_MODEL_ID` to the actual existing Yuki model ID (not the display name). Without it, regular chat is denied and the model menu is empty. Set `TETHYS_COMMUNITY_SEARCH_TOOL_IDS` to a JSON list of actual public MCP connector IDs, e.g. `["server:mcp:public-search"]`; the example is not a production ID. Empty list disables external tools. Never include private/Tor/memory/Sentinel connectors. Native model and connector ACLs must also permit Community and exclude private resources. Do not enable native model ACL bypass in production.
+
+Native built-in memory still requires global memory, model memory capability, permission, and the per-user memory setting. Admin keeps their own memory setting. The actual embedding backend and isolation acceptance are outstanding.
+
+Native Model Controls schema (v0.14.0) is in `model_controls.example.json`. Merge into existing model params, not replace them. The four reasoning values are candidates until verified against actual NInfer; do not activate unverified options. Regular browser chat retains approved model controls but discards arbitrary sampling overrides and background task requests. Temporary/shared chat, machines, direct APIs and tool approvals remain outside the community feature set.
+
+The model listing projection removes private connector IDs, attached knowledge IDs and system params from the ordinary model list. Other model discovery endpoints, existing knowledge/files/skills, direct tool execution, pending registration, and real MCP access still need explicit acceptance. Keep production closed.
