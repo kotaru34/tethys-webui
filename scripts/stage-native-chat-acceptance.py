@@ -145,7 +145,27 @@ async def chat_run(token,uid,profile,private_id,created):
             await asyncio.sleep(.25)
         else:raise RuntimeError("chat run still active")
         output=canonical(chat,mid,uid)
-        check(prove(output,profile),"no correlated successful native fetch in canonical output for "+profile)
+        if not prove(output,profile):
+            calls=[x for x in output if isinstance(x,dict) and x.get("type")=="function_call"]
+            results=[x for x in output if isinstance(x,dict) and x.get("type")=="function_call_output"]
+            allowed_names={"read_webpage","search_web","lookup","search_images","search_videos","read_pdf","reverse_image"}
+            summaries=[]
+            for c in calls:
+                name=c.get("name","")
+                matched=next((n for n in allowed_names if name==n or name.endswith("_"+n)),None) if isinstance(name,str) else None
+                try:args=json.loads(c["arguments"]) if isinstance(c.get("arguments"),str) else c.get("arguments")
+                except (ValueError,TypeError):args=None
+                cid=c.get("call_id") or c.get("id")
+                summaries.append({"allowed_function":matched or "other","arguments_object":isinstance(args,dict),
+                    "profile_matches":isinstance(args,dict) and args.get("profile","standard")==profile,
+                    "url_matches":isinstance(args,dict) and isinstance(args.get("url"),str) and args["url"].rstrip("/")=="https://example.com",
+                    "matching_result":bool(cid and any(r.get("call_id")==cid for r in results))})
+            print(json.dumps({"canonical_item_count":len(output),"function_call_count":len(calls),
+                "function_output_count":len(results),"calls":summaries,
+                "result_statuses":[{"status":d.get("status") if d.get("status") in ("ok","partial","unavailable","blocked","invalid_request","unsupported","rate_limited","ambiguous") else "other",
+                    "profile_matches":d.get("profile")==profile,"has_markdown":bool(isinstance(d.get("markdown"),str) and d["markdown"].strip())}
+                    for r in results for d in result_dicts(r) if "status" in d and isinstance(d.get("status"),str)]}),flush=True)
+            raise RuntimeError("no correlated successful native fetch in canonical output for "+profile)
         saved=await asyncio.to_thread(call,"/api/v1/chats/"+chat,token)
         public=saved.get("chat",{}).get("history",{}).get("messages",{}).get(mid,{})
         check(public.get("content") and public.get("done") is not False,"public answer missing")
@@ -166,12 +186,21 @@ def inside():
     model=call("/api/v1/models/model?id="+quote(MODEL,safe=""),admin)
     check(isinstance(model.get("access_grants"),list),"cannot read original grants; refusing to replace")
     old=[{k:g[k] for k in ("principal_type","principal_id","permission")} for g in model["access_grants"]]
+    tool=call("/api/v1/tools/id/"+TOOL,admin)
+    check(isinstance(tool.get("access_grants"),list),"cannot read native tool grants")
+    tool_old=[{k:g[k] for k in ("principal_type","principal_id","permission")} for g in tool["access_grants"]]
+    check(tool.get("is_active",True),"native Search tool is inactive")
+    names=[x.get("name") for x in tool.get("specs",[]) if isinstance(x,dict)]
+    print(json.dumps({"stored_read_webpage_spec":"read_webpage" in names,
+        "stored_spec_count":len(names),"model_function_calling":model.get("params",{}).get("function_calling","default")}),flush=True)
+    check("read_webpage" in names,"stored native specs do not expose read_webpage")
     all_tools=call("/api/v1/tools/",admin)
     private_ids=[t["id"] for t in all_tools if t.get("id") and t["id"]!=TOOL]
     email="stage-native-"+secrets.token_hex(8)+"@example.test"
     password="Stage!42-"+secrets.token_urlsafe(24)
     uid=None
     changed=False
+    tool_changed=False
     token=None
     created=[]
     try:
@@ -186,7 +215,14 @@ def inside():
         check([m["id"] for m in call("/api/models",token)["data"]]==[MODEL],"wrong user model visibility")
         visible={t["id"] for t in call("/api/v1/tools/",token)}
         check(visible<= {TOOL},"unapproved tool visible")
-        print("PASS model grant and tool discovery isolation",flush=True)
+        print("Initial fixture native Search visibility:",TOOL in visible,flush=True)
+        if TOOL not in visible:
+            tool_changed=True
+            call("/api/v1/tools/id/"+TOOL+"/access/update",admin,{"access_grants":tool_old+[{"principal_type":"user","principal_id":uid,"permission":"read"}]})
+            visible={t["id"] for t in call("/api/v1/tools/",token)}
+            print("NOTICE temporary native Search read grant added to fixture only",flush=True)
+        check(visible=={TOOL},"ordinary user must discover exactly the allowed native Search tool")
+        print("PASS model grant and positive/negative tool discovery",flush=True)
         denied=next((x for x in private_ids if x not in visible),None)
         if not denied:print("NOTICE no actual private tool ID enumerated; direct denial not tested",flush=True)
         for profile in ("standard","private","tor"):
@@ -197,6 +233,9 @@ def inside():
             for chat in created:
                 try:call("/api/v1/chats/"+chat,token,method="DELETE")
                 except Exception:pass # user deletion below also cleans owned chats
+        if tool_changed:
+            try:call("/api/v1/tools/id/"+TOOL+"/access/update",admin,{"access_grants":tool_old})
+            except Exception:errors.append("native tool grant restoration")
         if changed:
             try:call("/api/v1/models/model/access/update",admin,{"id":MODEL,"access_grants":old})
             except Exception:errors.append("model grant restoration")
