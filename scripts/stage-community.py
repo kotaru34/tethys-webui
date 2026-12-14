@@ -6,6 +6,7 @@ Refuses existing staging paths, containers and PG schemas; never deletes them.
 This is a loopback-only integration candidate, not an egress boundary or cutover.
 """
 import argparse
+from contextlib import closing
 import hashlib
 import ipaddress
 import json
@@ -14,6 +15,7 @@ from pathlib import Path
 import re
 import secrets
 import shutil
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -113,10 +115,11 @@ def copy_snapshot(source, target):
         st = p.stat()
         tmp = p.with_name(p.name + ".stage-backup-tmp")
         require(not tmp.exists(), "unexpected SQLite temporary file")
-        with sqlite3.connect(original.as_uri() + "?mode=ro", uri=True, timeout=15) as src:
-            with sqlite3.connect(tmp) as dst:
+        with closing(sqlite3.connect(original.as_uri() + "?mode=ro", uri=True, timeout=15)) as src:
+            with closing(sqlite3.connect(tmp)) as dst:
                 src.backup(dst, pages=128, sleep=.05)
                 require(dst.execute("PRAGMA quick_check").fetchall() == [("ok",)], "SQLite snapshot check failed")
+                dst.commit()
         for suffix in ("-wal", "-shm", "-journal"):
             sidecar = p.with_name(p.name + suffix)
             if sidecar.exists() or sidecar.is_symlink():
@@ -130,7 +133,7 @@ def copy_snapshot(source, target):
 
 def set_config(db, values, model, tool, tool_sha):
     require(db.is_file() and not db.is_symlink(), "staging webui.db missing")
-    with sqlite3.connect(db) as con:
+    with closing(sqlite3.connect(db)) as con, con:
         columns = {r[1] for r in con.execute("PRAGMA table_info(config)")}
         require({"key", "value", "updated_at"}.issubset(columns), "unexpected v0.14 config schema")
         row = con.execute("SELECT id FROM model WHERE id=?", (model,)).fetchone()
@@ -218,7 +221,9 @@ def main():
     require(args.stage_name not in command("docker", "ps", "-a", "--format", "{{.Names}}").splitlines(),
             "stage container already exists; inspect it first")
     require(health(args.live_port), "live instance is not healthy")
-    require(not health(args.stage_port), "stage port already serves HTTP")
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.settimeout(1)
+        require(listener.connect_ex(("127.0.0.1", args.stage_port)) != 0, "stage port already has a listener")
     local = verify_archive(args.artifact.resolve(), image, args.revision, args.expected_image_id)
     live = inspect("inspect", args.live_name)
     old = inspect("image", "inspect", live["Image"])
@@ -249,6 +254,7 @@ def main():
     password = (args.state_dir / "pgvector.password").read_text().strip()
     ca = args.state_dir / "pgvector-ca.crt"
     require(token and password and ca.is_file(), "missing backend credentials or pinned CA")
+    require(all("\n" not in v and "\r" not in v for v in env.values()), "multiline runtime env requires review")
     root.mkdir(parents=True, mode=0o700)
     print("Stage directory created; no live mounts will be used by staging", flush=True)
     data, energy = root / "data", root / "energy"
