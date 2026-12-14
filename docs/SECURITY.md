@@ -20,3 +20,5 @@ Do not deploy the combined image on the live server until the security gate and 
 ## Inherited resource policy (development)
 
 Community chat must use a reviewed direct provider, not a router, pipe or external pipeline. Global/model filters and pipeline inlet/outlet are skipped for non-admin chat processing. Inherited model knowledge and skill activation/authoring are disabled for ordinary requests; admin behavior remains unchanged. User and folder attachments still require native ACLs. The combined fixture verifies global filter isolation with a real synthetic filter; model knowledge/skill marker tests, model prompt/default parameter review, alternative entry points, native ACL and network isolation remain release gates. Do not equate this slice with full confidentiality.
+
+The combined fixture now disables native model-access bypass from bootstrap, assigns an explicit read grant to the first user, verifies a newly approved user has neither model discovery nor authenticated completion access until granted, then tests real knowledge and skill records against the provider-visible manifest. These gates must pass in full CI before rollout.

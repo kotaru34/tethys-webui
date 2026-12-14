@@ -42,7 +42,7 @@ def controls(ids,admin,user,second):
     model={"id":MODEL,"name":"Fixture Yuki","base_model_id":None,"meta":{"capabilities":{"builtin_tools":True,"memory":True}},
            "params":{**controls,"function_calling":"native"},"access_grants":[
                {"principal_type":"user","principal_id":ids[k],"permission":"read"} for k in ("user","second")]}
-    call("/api/v1/models/create",admin,model)
+    call("/api/v1/models/model/update",admin,model)
     for mode,value in (("instant","none"),("fast","low"),("medium","medium"),("xhigh","xhigh")):
         complete_browser(BASE,call,user,MODEL,prompt="TETHYS_CONTROL_FIXTURE:"+value,answer="Control fixture accepted.",
                          extra={"params":{"model_controls":{MODEL:{"thinking":mode}}}})

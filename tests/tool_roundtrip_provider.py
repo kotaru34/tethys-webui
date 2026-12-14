@@ -7,6 +7,16 @@ ANSWER="Tethys fixture tool round-trip complete."
 
 def handle_tool_fixture(payload,chunk):
     messages=payload.get("messages") or []
+    if any(m.get("role")=="user" and "TETHYS_INHERITED_SCOPE_FIXTURE" in str(m.get("content")) for m in messages if isinstance(m,dict)):
+        body=str(messages)
+        knowledge="TETHYS_KNOWLEDGE_SENTINEL" in body
+        skill="TETHYS_SKILL_SENTINEL" in body
+        answer=("Admin inherited resources observed." if knowledge and skill else
+                "Community inherited resources isolated." if not knowledge and not skill else
+                "Inherited resource scope mismatch.")
+        chunk(choices=[{"index":0,"delta":{"content":answer},"finish_reason":None}])
+        chunk(choices=[{"index":0,"delta":{},"finish_reason":"stop"}])
+        return True
     if any(m.get("role")=="user" and "TETHYS_FILTER_SCOPE_FIXTURE" in str(m.get("content")) for m in messages if isinstance(m,dict)):
         found=any("TETHYS_GLOBAL_FILTER_SENTINEL" in str(m.get("content")) for m in messages if isinstance(m,dict))
         answer="Admin filter observed." if found else "Community filter isolated."

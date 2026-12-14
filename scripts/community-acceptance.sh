@@ -110,6 +110,7 @@ done
 stage native-search python "$TETHYS_COMMUNITY_ROOT/tests/native_search_acceptance.py" "$(cat "$work/accounts.json")" "$second"
 stage chromium python "$TETHYS_COMMUNITY_ROOT/tests/browser_ui_acceptance.py"
 stage global-filter python "$TETHYS_COMMUNITY_ROOT/tests/global_filter_acceptance.py"
+stage inherited-resources python "$TETHYS_COMMUNITY_ROOT/tests/inherited_resources_acceptance.py" "$(cat "$work/accounts.json")" "$second"
 docker exec -i "$name" python - < "$TETHYS_COMMUNITY_ROOT/ops/inventory.py" > "$work/redacted-inventory.json"
 python - "$work/redacted-inventory.json" <<'INVENTORY'
 import json,sys
@@ -129,6 +130,16 @@ p=Path(sys.argv[1])
 s=p.read_text()
 a="-e ENABLE_OPENAI_API=true"
 if s.count(a)!=1:raise SystemExit("fixture environment anchor changed")
+b="BYPASS_MODEL_ACCESS_CONTROL=true"
+if s.count(b)!=1:raise SystemExit("fixture model ACL anchor changed")
+s=s.replace(b,"BYPASS_MODEL_ACCESS_CONTROL=false")
+b='with open(sys.argv[1],"w") as f:json.dump({"admin":a["id"],"user":u["id"]},f)'
+if s.count(b)!=1:raise SystemExit("fixture bootstrap accounts anchor changed")
+s=s.replace(b,'''model=post("/api/v1/models/create",{"id":"tethys-ci-model","name":"Fixture Yuki","base_model_id":None,
+    "meta":{"capabilities":{"builtin_tools":True,"memory":True}},"params":{"function_calling":"native"},
+    "access_grants":[{"principal_type":"user","principal_id":u["id"],"permission":"read"}]},a["token"])
+assert model["id"]=="tethys-ci-model",model
+'''+b)
 import hashlib,os
 digest=hashlib.sha256((Path(os.environ["TETHYS_COMMUNITY_ROOT"])/"tests/native_search_fixture.py").read_bytes()).hexdigest()
 s=s.replace(a,"-e VECTOR_DB=pgvector -e PGVECTOR_DB_URL=postgresql://fixture:fixture-only@127.0.0.1:18084/fixture -e PGVECTOR_INITIALIZE_MAX_VECTOR_LENGTH=4 -e PGVECTOR_CREATE_EXTENSION=true -e TETHYS_COMMUNITY_SEARCH_NATIVE_ID=public_search_fixture -e TETHYS_COMMUNITY_SEARCH_NATIVE_SHA256="+digest+" -e TETHYS_COMMUNITY_MODEL_ID=tethys-ci-model -e 'TETHYS_COMMUNITY_SEARCH_TOOL_IDS=[\"server:mcp:public-fixture\"]' "+a)
