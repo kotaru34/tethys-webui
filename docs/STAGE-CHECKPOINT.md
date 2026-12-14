@@ -25,3 +25,9 @@ Production checkpoint remains CP07. No cutover authorized by this record.
 - CORS_ALLOW_ORIGIN=* warning observed; review and restrict to the actual approved UI origin before community exposure.
 - Existing Search C004 profile review documents operator exclusion of real router tunnel outage; preserve this constraint. Prior structural/exit baseline and synthetic XFRM/nftables fault tests are historical evidence, not fresh packet proof. Actual router outage explicitly deferred; no change to router or Search VM.
 - Recovery/cancel script 94203845307aa0b9ce430a77d6d10210d13eb3ce committed, not run; tests saved chat disconnect/reconnect and own active cancellation using real provider. Does not replace actual browser UI acceptance or independent backup restore.
+
+## Live recovery/cancellation — operator confirmed
+
+- Recovery/cancel script 94203845307aa0b9ce430a77d6d10210d13eb3ce: generation active before simulated client disconnect; saved chat recovered after WebSocket disconnect/reconnect; ordinary user cancels own active generation; no active runs remain; fixture removed and original grants restored. ALL LIVE SAVED-CHAT RECOVERY AND CANCELLATION TESTS PASSED. No production writes.
+- Browser script 9ce62afa24589e45b2853ded4f6e2915bbd250a9 committed, not run: actual disposable Chromium against staging, UI login, four-position Thinking slider, real provider reply, projected stream and reload. Downloads separate browser image/client if needed; no host packages or OWUI image changes.
+- Remaining: real browser acceptance, final config including exact CORS origins, actual intended group native Search grant, review network-level egress evidence and explicitly deferred physical router fault window, fresh coordinated backup/rollback and production cutover. No public admission before final security review.
