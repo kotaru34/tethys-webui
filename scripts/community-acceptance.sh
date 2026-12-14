@@ -34,6 +34,7 @@ done
 cp -a "$build/analytics/." "$tmp/"
 cp "$root/tests/browser_transport.py" "$tmp/tests/browser_transport.py"
 cp "$root/tests/tool_roundtrip_provider.py" "$tmp/tests/tool_roundtrip_provider.py"
+cp "$root/tests/tethys_schema_provider.py" "$tmp/tests/tethys_schema_provider.py"
 python3 - "$tmp/tests/mock_provider.py" <<'PY'
 from pathlib import Path
 import sys
@@ -108,6 +109,7 @@ for check in mcp vector controls; do
   stage "$check" python "$TETHYS_COMMUNITY_ROOT/tests/mcp_vector_controls_acceptance.py" "$(cat "$work/accounts.json")" "$second" "$check"
 done
 stage native-search python "$TETHYS_COMMUNITY_ROOT/tests/native_search_acceptance.py" "$(cat "$work/accounts.json")" "$second"
+stage tethys-schema python "$TETHYS_COMMUNITY_ROOT/tests/tethys_schema_acceptance.py"
 stage chromium python "$TETHYS_COMMUNITY_ROOT/tests/browser_ui_acceptance.py"
 stage global-filter python "$TETHYS_COMMUNITY_ROOT/tests/global_filter_acceptance.py"
 stage inherited-resources python "$TETHYS_COMMUNITY_ROOT/tests/inherited_resources_acceptance.py" "$(cat "$work/accounts.json")" "$second"
