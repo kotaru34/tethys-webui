@@ -5,8 +5,12 @@ from tool_roundtrip_provider import handle_tool_fixture,CALL_ID,PROMPT,ANSWER
 
 def run(messages,tool_name):
     chunks=[]
+    spec={"name":tool_name}
+    if tool_name=="search_web":
+        spec["parameters"]={"properties":{"profile":{"enum":["standard","private","tor"]},
+                                          "category":{"enum":["standard","onion"]}}}
     with patch("tool_roundtrip_provider.time.sleep"):
-        assert handle_tool_fixture({"messages":messages,"tools":[{"function":{"name":tool_name}}]},
+        assert handle_tool_fixture({"messages":messages,"tools":[{"function":spec}]},
                                    lambda **kw:chunks.append(kw))
     return [c["choices"][0]["delta"] for c in chunks]
 
