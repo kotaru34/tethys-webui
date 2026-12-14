@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Stage-only live NInfer acceptance. Never starts/stops a service or writes production.
-Host side captures NInfer JSONL metrics; stage side uses the authenticated browser API.
+Host side captures NInfer JSONL or journald metrics; stage side uses the authenticated browser API.
 """
 import argparse
 import asyncio
@@ -8,6 +8,7 @@ import getpass
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -55,6 +56,64 @@ def find_log(explicit):
             continue
     require(len(candidates) == 1, "Cannot uniquely identify active request JSONL. Supply --log PATH; no inference sent.")
     return candidates.pop()
+
+# Pretty operational logging in the deployed NInfer 0.25 lineage.
+DONE_RE = re.compile(
+    r"\breq#(?P<id>\d+)\s+done\s*\|\s*(?P<protocol>[^|]+?)\s*\|\s*"
+    r"(?P<finish>[^|]+?)\s*\|\s*prompt\s+(?P<prompt>[\d,]+)\s*\|\s*"
+    r"output\s+(?P<output>[\d,]+)\s*\|\s*cache\s+(?P<cache>[\d,]+)"
+    r"\s*\((?P<pct>[\d.]+)%(?:,\s*(?P<reuse>[^)]+))?\)"
+)
+
+
+def parse_journal_done(row):
+    m = DONE_RE.search(row.get("MESSAGE", "") if isinstance(row.get("MESSAGE"), str) else "")
+    if not m:
+        return None
+    d = m.groupdict()
+    integer = lambda key: int(d[key].replace(",", ""))
+    prompt, cached = integer("prompt"), integer("cache")
+    if not 0 <= cached <= prompt:
+        return None
+    tc = re.fullmatch(r"tool calls\s+(\d+)", d["finish"])
+    return {
+        "timestamp_ms": int(row["__REALTIME_TIMESTAMP"]) // 1000,
+        "request_id": integer("id"),
+        "protocol": d["protocol"],
+        "finish_reason": d["finish"],
+        "prompt_tokens": prompt,
+        "completion_tokens": integer("output"),
+        "prefix_cache_hit_tokens": cached,
+        "cache_percent": float(d["pct"]),
+        "prefix_reuse_path": d["reuse"],
+        "uncached_prompt_tokens": prompt - cached,
+        "tool_call_count": int(tc.group(1)) if tc else 0,
+    }
+
+
+def journal_cursor(unit):
+    rows = command("journalctl", "-u", unit, "-n", "1", "--no-pager", "-o", "json").splitlines()
+    require(bool(rows), "No NInfer journal records; no inference sent.")
+    return json.loads(rows[-1])["__CURSOR"]
+
+
+def journal_metrics(unit, cursor, turns):
+    result = []
+    data = command("journalctl", "-u", unit, "--after-cursor", cursor, "--no-pager", "-o", "json")
+    for line in data.splitlines():
+        try:
+            row = json.loads(line)
+            metric = parse_journal_done(row)
+        except (ValueError, KeyError, TypeError):
+            continue
+        if metric is None:
+            continue
+        ts = metric.pop("timestamp_ms")
+        matching = [t for t in turns if t["start_ms"] <= ts <= t.get("end_ms", now())]
+        result.append({"step": matching[0]["step"] if len(matching) == 1 else "unattributed",
+                       "journal_timestamp_ms": ts, **metric})
+    return result
+
 
 async def stage_run(report_path):
     import aiohttp
@@ -182,24 +241,33 @@ def host_run(args):
             "unexpected staging image or production health")
     require(stage["HostConfig"]["PortBindings"].get("8080/tcp")==[{"HostIp":"127.0.0.1","HostPort":"3300"}],
             "unexpected staging port binding")
-    log=find_log(args.log)
-    print("Request log:",log,flush=True)
+    if args.journal:
+        cursor=journal_cursor(args.unit)
+        log=None
+        print("Metrics source: journald, unit:",args.unit,flush=True)
+    else:
+        log=find_log(args.log)
+        print("Request log:",log,flush=True)
     print("Avoid using other chats during this test; production remains running.",flush=True)
     nonce=uuid.uuid4().hex
     script="/tmp/tethys-live-"+nonce+".py"
     report_path="/tmp/tethys-live-"+nonce+".json"
     command("docker","cp",str(Path(__file__).resolve()),STAGE+":"+script)
-    with log.open("rb") as f:
-        f.seek(0,2)
-        offset=f.tell()
-        result=subprocess.run(["docker","exec","-it",STAGE,"python",script,"--inside",report_path])
-        f.seek(offset)
-        records=[]
-        for line in f:
-            try: rec=json.loads(line)
-            except ValueError: continue
-            if rec.get("event") in ("request_start","request_done","request_error","request_rejected"):
-                records.append(rec)
+    records=[]
+    invocation=["docker","exec","-it",STAGE,"python",script,"--inside",report_path]
+    if args.journal:
+        result=subprocess.run(invocation)
+    else:
+        with log.open("rb") as f:
+            f.seek(0,2)
+            offset=f.tell()
+            result=subprocess.run(invocation)
+            f.seek(offset)
+            for line in f:
+                try: rec=json.loads(line)
+                except ValueError: continue
+                if rec.get("event") in ("request_start","request_done","request_error","request_rejected"):
+                    records.append(rec)
     report=json.loads(command("docker","exec",STAGE,"cat",report_path))
     report["live_metrics"]=[]
     for turn in report["turns"]:
@@ -216,19 +284,35 @@ def host_run(args):
                     **{k:fields.get(k) for k in ("prompt_tokens","completion_tokens","prefix_cache_hit_tokens","computed_prefill_tokens","prefix_reuse_path","thinking_budget","effective_thinking_budget","model_thinking_tokens","tool_call_count","finish_reason")}})
             elif r["event"] in ("request_rejected","request_error") and start<=r.get("timestamp_unix_ms",0)<=end:
                 report["live_metrics"].append({"step":turn["step"],"event":r["event"],"request_id":req.get("request_id")})
+    if args.journal:
+        report["live_metrics"]=journal_metrics(args.unit,cursor,report["turns"])
+        report["metrics_source"]="journald"
+        report["metrics_limitations"]=[
+            "Matched by terminal timestamp, not end-to-end request ID; other traffic can contaminate.",
+            "Uncached prompt tokens = prompt_tokens - prefix_cache_hit_tokens; not measured computed_prefill_tokens or replay work.",
+            "Pretty logs do not establish exact thinking token counts or budgets."
+        ]
+        report["turns_without_metrics"]=[t["step"] for t in report["turns"]
+            if not any(m["step"]==t["step"] for m in report["live_metrics"])]
     report["production_unchanged"]=inspect("open-webui")["Id"]==live["Id"] and inspect("open-webui")["State"]["Running"]
     print(json.dumps(report,indent=2),flush=True)
     command("docker","exec",STAGE,"rm","-f",script,report_path)
     require(result.returncode==0 and report["status"]=="stage-turns-pass","stage turn failed")
     require(report["production_unchanged"],"production identity changed")
     require(bool(report["live_metrics"]),"no matched request metrics; cannot evaluate cache")
+    if args.journal:
+        require(not report["turns_without_metrics"],"missing journal metrics for one or more turns")
+        require(not any(m["step"]=="unattributed" for m in report["live_metrics"]),"unattributed journal traffic; review before interpreting")
     # Tool execution and cache reuse require inspection of actual records, not
     # a blanket PASS inferred from HTTP success. Time windows are not request IDs.
     print("LIVE PROBE COMPLETE; inspect metrics before declaring CP04 PASS.",flush=True)
 
 if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--log")
+    mode=p.add_mutually_exclusive_group()
+    mode.add_argument("--log")
+    mode.add_argument("--journal",action="store_true",help="Use existing NInfer systemd journal")
+    p.add_argument("--unit",default="ninfer.service")
     p.add_argument("--inside")
     a=p.parse_args()
     try:
