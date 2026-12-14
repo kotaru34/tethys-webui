@@ -7,10 +7,11 @@ tag="$2"
 # existing fixture script with our additional checks before its cleanup trap.
 tmp="$(mktemp -d)"
 pids=()
-pg_name="tethys-vector-ci-$RANDOM-$"
+pg_name="tethys-vector-ci-${RANDOM}-${BASHPID}"
 pg_port=18084
-cleanup(){ docker rm -f "$pg_name" >/dev/null 2>&1 || true; for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done; rm -rf "$tmp"; }
+cleanup(){ docker rm -fv "$pg_name" >/dev/null 2>&1 || true; for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done; rm -rf "$tmp"; }
 trap cleanup EXIT
+[[ "$pg_name" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || { echo "Invalid fixture container name" >&2; exit 1; }
 # Slim requires a real external vector DB; the main fixture keeps SQLite.
 # Disposable loopback-only service, no host data volumes or production settings.
 docker run -d --name "$pg_name" --publish "127.0.0.1:$pg_port:5432" \
