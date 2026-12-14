@@ -21,7 +21,7 @@ from open_webui.utils.tethys_control_guidance import (
 
 TABLE = Table(
     "tethys_control_guidance", Base.metadata,
-    Column("reply_key", Text, ForeignKey(ChatMessage.id, ondelete="CASCADE"), primary_key=True),
+    Column("reply_key", Text, ForeignKey(ChatMessage.__table__.c.id, ondelete="CASCADE"), primary_key=True),
     Column("anchor", Text, nullable=False),
     Column("model_id", Text, nullable=False),
     Column("state", JSON, nullable=False),
@@ -35,6 +35,13 @@ async def init_store():
         if conn.dialect.name == "postgresql":
             await conn.execute(text("SELECT pg_advisory_xact_lock(1847683101)"))
         await conn.execute(CreateTable(TABLE, if_not_exists=True))
+        if conn.dialect.name == "sqlite":
+            # SQLite may have foreign_keys disabled on upstream connections.
+            await conn.execute(text(
+                "CREATE TRIGGER IF NOT EXISTS tethys_control_guidance_delete "
+                "AFTER DELETE ON chat_message BEGIN "
+                "DELETE FROM tethys_control_guidance WHERE reply_key=OLD.id; END"
+            ))
 
 
 async def fetch_states(chat_id, ids):
@@ -53,24 +60,17 @@ async def fetch_states(chat_id, ids):
 
 
 async def prepare_control_run(params, controls, picks, metadata, model_id, model):
-    # Apply the existing approved-option validation and merge semantics.
-    expanded = apply_model_controls(deepcopy(params), controls, picks)
-    approved = apply_model_controls({}, controls, picks).get("custom_params", {})
-    selection = resolve_selection(controls, picks, approved)
-    # Do not persist temporary, note, automation, agent or direct API requests.
-    # Their normal inference parameters still apply.
-    from open_webui.utils.misc import is_saved_chat_id
-    if (not is_saved_chat_id(metadata.get("chat_id")) or not metadata.get("message_id")
-            or not metadata.get("user_message_id") or not metadata.get("session_id")
-            or metadata.get("automation_id") or model.get("agent") or metadata.get("internal")):
-        return expanded
-    if model.get("owned_by") in ("ollama", "router") or model.get("pipe") or model.get("pipeline"):
-        if selection["policy"]:
-            raise ValueError("Developer guidance requires a compatible direct Chat Completions model.")
-        return expanded
+    from open_webui.utils.chat_id import is_saved_chat_id
 
-    # A resumed assistant response must retain the exact approved selection,
-    # even if the global UI choice or administrator's definition has changed.
+    # Temporary/direct unsaved chats keep upstream parameter presets, but
+    # never write or receive persistent developer guidance.
+    if (not is_saved_chat_id(metadata.get("chat_id")) or not metadata.get("message_id")
+            or not metadata.get("user_message_id") or metadata.get("automation_id")
+            or model.get("agent") or metadata.get("internal")):
+        return apply_model_controls(deepcopy(params), controls, picks)
+
+    # Resume a saved response with its exact original resolved controls even
+    # if an administrator removed an option or the user changed global picks.
     if metadata.get("assistant_message_id"):
         saved = (await fetch_states(metadata["chat_id"], [metadata["message_id"]])).get(metadata["message_id"])
         if saved:
@@ -81,9 +81,18 @@ async def prepare_control_run(params, controls, picks, metadata, model_id, model
             expanded["custom_params"] = deep_update(
                 deepcopy(expanded.get("custom_params") or {}), deepcopy(selection["params"])
             )
+            metadata[SELECTION] = {"model": model_id, "selection": selection}
+            return expanded
+
+    expanded = apply_model_controls(deepcopy(params), controls, picks)
+    approved = apply_model_controls({}, controls, picks).get("custom_params", {})
+    selection = resolve_selection(controls, picks, approved)
+    if model.get("owned_by") in ("ollama", "router") or model.get("pipe") or model.get("pipeline"):
+        if selection["policy"]:
+            raise ValueError("Developer guidance requires a compatible direct Chat Completions model.")
+        return expanded
     metadata[SELECTION] = {"model": model_id, "selection": selection}
     return expanded
-
 
 async def prepare_history(metadata, messages):
     selected = metadata.get(SELECTION)
@@ -105,8 +114,6 @@ async def prepare_history(metadata, messages):
     for message in messages:
         if message.get("role") == "user":
             last_user = message.get("id")
-            if isinstance(last_user, str):
-                message[ANCHOR] = last_user
         elif message.get("role") == "assistant":
             last_model = message.get("model")
             tokens = reported_tokens(message)
@@ -119,6 +126,9 @@ async def prepare_history(metadata, messages):
                     history[last_user] = previous["event"]
     if current_row is None and previous is None and not selected["selection"]["policy"]:
         return
+    for message in messages:
+        if message.get("role") == "user" and isinstance(message.get("id"), str):
+            message[ANCHOR] = message["id"]
     if not any(m.get(ANCHOR) == anchor and m.get("role") == "user" for m in messages):
         raise ValueError("Canonical user message for developer guidance is missing.")
     metadata[PLAN] = {

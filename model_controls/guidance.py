@@ -76,6 +76,8 @@ def advance(selection, previous, current, epoch, latest_tokens, retained, model_
             if current["event"] is None:
                 updated["event"] = render_event(selection)
                 updated["baseline"] = latest_tokens
+        elif current["event"] is None and not retained:
+            raise ValueError("Active developer guidance was lost without a compaction event.")
         return updated
 
     interval = selection["interval"]
