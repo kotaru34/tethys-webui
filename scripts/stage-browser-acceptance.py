@@ -96,30 +96,60 @@ def browser_test(email,password,token,created):
             context=browser.new_context(locale="en-US",viewport={"width":1280,"height":900})
             context.route("**/*",lambda route:route.continue_() if route.request.url.startswith(BASE+"/") else route.abort())
             frames=[]
+            diagnostics={"page_errors":0,"failed_same_origin_requests":0,"http_error_count":0,"signin_status":None}
             page=context.new_page()
+            def page_error(_):
+                diagnostics["page_errors"]+=1
+            def failed(req):
+                if req.url.startswith(BASE+"/"):diagnostics["failed_same_origin_requests"]+=1
+            def observed_response(res):
+                if res.url.startswith(BASE+"/"):
+                    if res.status>=400:diagnostics["http_error_count"]+=1
+                    if res.url.split("?")[0].endswith("/api/v1/auths/signin"):diagnostics["signin_status"]=res.status
+            page.on("pageerror",page_error)
+            page.on("requestfailed",failed)
+            page.on("response",observed_response)
+            step="load auth page"
             page.on("websocket",lambda ws:ws.on("framereceived",lambda payload:frames.append(str(payload))))
             page.goto(BASE+"/auth",wait_until="domcontentloaded")
+            step="email input"
             page.locator("#email").fill(email)
+            step="password input"
             page.locator("#password").fill(password)
-            page.locator('button[type="submit"]').click()
+            step="browser signin"
+            with page.expect_response(lambda r:r.request.method=="POST" and r.url.split("?")[0].endswith("/api/v1/auths/signin"),timeout=30000) as signin:
+                page.locator('button[type="submit"]').click()
+            check(signin.value.ok,"browser signin HTTP "+str(signin.value.status))
+            print("PASS Chromium fixture signin HTTP",flush=True)
+            step="Model controls button visibility"
             controls=page.get_by_role("button",name="Model controls",exact=True)
             expect(controls).to_be_visible(timeout=60000)
+            step="open Model controls"
             controls.click()
             slider=page.get_by_role("slider",name="Thinking")
+            step="Thinking slider visibility"
             expect(slider).to_be_visible()
+            step="Thinking slider range"
             expect(slider).to_have_attribute("max","3")
             slider.focus()
+            step="Thinking slider XHigh selection"
             slider.press("End")
             expect(slider).to_have_attribute("aria-valuetext","XHigh")
+            expect(slider).to_be_enabled(timeout=15000)
+            step="Thinking slider Home selection"
             slider.press("Home")
+            expect(slider).to_be_enabled(timeout=15000)
             page.keyboard.press("Escape")
             print("PASS actual Chromium login and four-position Thinking slider",flush=True)
+            step="chat composer visibility"
             editor=page.locator('[contenteditable="true"][role="textbox"]').first
             expect(editor).to_be_visible(timeout=60000)
+            step="browser socket handshake"
             deadline=time.monotonic()+30
             while not any(frame.startswith("40") for frame in frames) and time.monotonic()<deadline:
                 page.wait_for_timeout(100)
             check(any(frame.startswith("40") for frame in frames),"browser socket handshake missing")
+            step="send fixture prompt"
             editor.fill("Reply with exactly this one text token, without explanations or tools: "+marker)
             with page.expect_response(lambda r:r.request.method=="POST" and r.url.endswith("/api/chat/completions"),timeout=30000) as response:
                 page.get_by_role("button",name="Send message",exact=True).click()
@@ -129,11 +159,13 @@ def browser_test(email,password,token,created):
             chat=payload.get("chat_id")
             if chat:created.append(chat)
             check(chat and payload.get("run_ids"),"browser chat run missing")
+            step="wait for completed run"
             deadline=time.monotonic()+180
             while time.monotonic()<deadline:
                 if not call("/api/v1/chats/"+chat+"/runs",token).get("run_ids"):break
                 page.wait_for_timeout(250)
             else:raise RuntimeError("browser chat run did not finish")
+            step="saved assistant projection"
             saved=call("/api/v1/chats/"+chat,token)
             messages=saved.get("chat",{}).get("history",{}).get("messages",{})
             replies=[m for m in messages.values() if m.get("role")=="assistant" and m.get("done") is True]
@@ -143,6 +175,7 @@ def browser_test(email,password,token,created):
             reply=next(m for m in replies if marker in str(m.get("content","")))
             check(isinstance(reply.get("id"),str),"assistant message ID missing")
             rendered=page.locator("[id="+json.dumps("message-"+reply["id"])+"]").get_by_text(marker,exact=True).first
+            step="assistant message rendering"
             expect(rendered).to_be_visible(timeout=30000)
             for frame in frames:
                 if not frame.startswith("42"):continue
@@ -151,9 +184,23 @@ def browser_test(email,password,token,created):
                 if isinstance(data,list) and len(data)>1 and data[0]=="events" and isinstance(data[1],dict):
                     check((data[1].get("data") or {}).get("type")!="response:completion","privileged response stream event")
             print("PASS actual browser send, final reply and projected stream",flush=True)
+            step="reload saved chat"
             page.reload(wait_until="domcontentloaded")
             expect(rendered).to_be_visible(timeout=60000)
             print("PASS actual Chromium reload and saved answer rendering",flush=True)
+        except Exception as exc:
+            # Never include raw Playwright exception text, URLs, DOM, frames or secrets.
+            from urllib.parse import urlsplit
+            path=urlsplit(page.url).path
+            diagnostics.update({"failed_step":step,"exception":type(exc).__name__,
+                "page_kind":"auth" if path=="/auth" else ("home" if path=="/" else ("chat" if path.startswith("/c/") else "other")),
+                "model_controls_count":page.get_by_role("button",name="Model controls",exact=True).count(),
+                "thinking_slider_count":page.get_by_role("slider",name="Thinking").count(),
+                "all_slider_count":page.get_by_role("slider").count(),
+                "composer_count":page.locator('[contenteditable="true"][role="textbox"]').count(),
+                "websocket_frames":len(frames)})
+            print("BROWSER DIAGNOSTICS",json.dumps(diagnostics),flush=True)
+            raise RuntimeError("browser stage failed: "+step+" ("+type(exc).__name__+")") from None
         finally:browser.close()
 
 def inside():
@@ -196,7 +243,17 @@ def inside():
         token=call("/api/v1/auths/signin",body={"email":email,"password":password})["token"]
         changed=True
         call("/api/v1/models/model/access/update",admin,{"id":MODEL,"access_grants":old+[{"principal_type":"user","principal_id":uid,"permission":"read"}]})
-        check([m["id"] for m in call("/api/models",token)["data"]]==[MODEL],"wrong user model visibility")
+        visible=call("/api/models",token)["data"]
+        check([m["id"] for m in visible]==[MODEL],"wrong user model visibility")
+        controls=(visible[0].get("info") or {}).get("params") or {}
+        schema=controls.get("model_controls") or {}
+        thinking=schema.get("thinking") or {}
+        admin_schema=(model.get("params") or {}).get("model_controls") or {}
+        print("MODEL CONTROL DIAGNOSTICS",json.dumps({"admin_control_count":len(admin_schema),
+            "user_control_count":len(schema),"thinking_present":bool(thinking),
+            "thinking_slider":thinking.get("display")=="slider",
+            "thinking_option_count":len(thinking.get("options") or {})}),flush=True)
+        print("PASS fixture model visibility",flush=True)
         browser_test(email,password,token,created)
     finally:
         errors=[]
