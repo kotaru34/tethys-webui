@@ -30,7 +30,7 @@ jobs:
           const hash='0123456789abcdef0123456789abcdef01234567';
           assert.deepEqual(resolveBuildInfo({env:{APP_BUILD_HASH:hash,APP_BUILD_CHANNEL:'tethys'}}),{hash,channel:'tethys'});
           import { compile } from 'svelte/compiler';
-          for (const path of ['src/lib/components/admin/Settings/Features.svelte','src/lib/components/common/BuildVersion.svelte','src/lib/components/chat/Messages/ResponseMessage.svelte','src/lib/components/admin/Analytics/Dashboard.svelte','src/lib/components/tethys/NativeAccountAnalytics.svelte','src/lib/components/tethys/NativeEnergy.svelte','src/lib/components/tethys/NativePerformance.svelte']) {
+          for (const path of ['src/lib/components/admin/Settings/Features.svelte','src/lib/components/common/BuildVersion.svelte','src/lib/components/chat/Messages/ResponseMessage.svelte','src/lib/components/admin/Analytics/Dashboard.svelte','src/lib/components/tethys/NativeAccountAnalytics.svelte','src/lib/components/tethys/NativeEnergy.svelte','src/lib/components/tethys/NativePerformance.svelte','src/lib/components/chat/MessageInput.svelte','src/lib/components/chat/MessageInput/ModelControls.svelte','src/lib/components/admin/Settings/Models/ModelControls.svelte']) {
             compile(fs.readFileSync(path,'utf8'),{filename:path,generate:'client'});
             console.log('compiled',path);
           }

@@ -1,0 +1,119 @@
+{
+  "src/lib/apis/index.ts": [
+    [
+      "export interface ModelControl {\n",
+      "export type ModelControlIcon = 'knobs' | 'bolt' | 'sparkles' | 'code' | 'pencil' | 'book' | 'globe' | 'check' | 'wrench' | 'chat';\nexport interface ModelControl {\n",
+      1
+    ],
+    [
+      "\toptions: Record<string, { label: string; params?: Record<string, any> }>;\n",
+      "\tcomposer?: 'text' | 'icon' | 'both' | null;\n\trefresh_after_tokens?: number;\n\toptions: Record<string, {\n\t\tlabel: string;\n\t\tparams?: Record<string, any>;\n\t\tdeveloper_hint?: string;\n\t\tcomposer_text?: string;\n\t\tcomposer_icon?: ModelControlIcon | null;\n\t}>;\n",
+      1
+    ]
+  ],
+  "src/lib/components/admin/Settings/Models/ModelControls.svelte": [
+    [
+      "\timport type { ModelControl } from '$lib/apis';\n",
+      "\timport type { ModelControl, ModelControlIcon } from '$lib/apis';\n",
+      1
+    ],
+    [
+      "\tlet defaultOption = '';\n\tlet options: { id: string; key?: string; label: string; params: Record<string, any> }[] = [];\n",
+      "\tlet defaultOption = '';\n\tlet composer: '' | 'text' | 'icon' | 'both' = '';\n\tlet refreshAfterTokens = 0;\n\tconst icons: ModelControlIcon[] = ['knobs','bolt','sparkles','code','pencil','book','globe','check','wrench','chat'];\n\tlet options: { id: string; key?: string; label: string; params: Record<string, any>; developerHint: string; composerText: string; composerIcon: ModelControlIcon | '' }[] = [];\n",
+      1
+    ],
+    [
+      "\t\toptions = [...options, { id: uuidv4(), label: '', params: { '': '' } }];",
+      "\t\toptions = [...options, { id: uuidv4(), label: '', params: {}, developerHint: '', composerText: '', composerIcon: '' }];",
+      1
+    ],
+    [
+      "\t\tdefaultOption = control?.default ?? '';\n",
+      "\t\tdefaultOption = control?.default ?? '';\n\t\tcomposer = control?.composer ?? '';\n\t\trefreshAfterTokens = control?.refresh_after_tokens ?? 0;\n",
+      1
+    ],
+    [
+      "\t\t\tparams: structuredClone(option.params ?? {})\n",
+      "\t\t\tparams: structuredClone(option.params ?? {}),\n\t\t\tdeveloperHint: option.developer_hint ?? '',\n\t\t\tcomposerText: option.composer_text ?? '',\n\t\t\tcomposerIcon: option.composer_icon ?? ''\n",
+      1
+    ],
+    [
+      "\t\t\tsaved[key] = { label: option.label.trim(), params: option.params };\n",
+      "\t\t\tsaved[key] = {\n\t\t\t\tlabel: option.label.trim(), params: option.params,\n\t\t\t\t...(option.developerHint.trim() ? { developer_hint: option.developerHint.trim() } : {}),\n\t\t\t\t...(option.composerText.trim() ? { composer_text: option.composerText.trim() } : {}),\n\t\t\t\t...(option.composerIcon ? { composer_icon: option.composerIcon } : {})\n\t\t\t};\n",
+      1
+    ],
+    [
+      "\t\t\t\tdefault: selected,\n",
+      "\t\t\t\tdefault: selected,\n\t\t\t\t...(composer ? { composer } : {}),\n\t\t\t\t...(refreshAfterTokens > 0 && options.some((option) => option.developerHint.trim()) ? { refresh_after_tokens: refreshAfterTokens } : {}),\n",
+      1
+    ],
+    [
+      "\t\t\t<div>\n\t\t\t\t<span class=\"text-xs font-normal text-base-800 dark:text-base-200\"\n\t\t\t\t\t>{$i18n.t('Options')}</span\n",
+      "\t\t\t<div class=\"space-y-2 border-t border-base-200/50 pt-2 dark:border-base-800\">\n\t\t\t\t<label class=\"block text-xs\">\n\t\t\t\t\t<span>{$i18n.t('Show in message composer')}</span>\n\t\t\t\t\t<select class={inputClass} bind:value={composer} aria-label={$i18n.t('Show in message composer')}>\n\t\t\t\t\t\t<option value=\"\">{$i18n.t('Off')}</option>\n\t\t\t\t\t\t<option value=\"text\">{$i18n.t('Text')}</option>\n\t\t\t\t\t\t<option value=\"icon\">{$i18n.t('Icon')}</option>\n\t\t\t\t\t\t<option value=\"both\">{$i18n.t('Text and icon')}</option>\n\t\t\t\t\t</select>\n\t\t\t\t</label>\n\t\t\t\t{#if options.some((option) => option.developerHint.trim())}\n\t\t\t\t\t<label class=\"block text-xs\">\n\t\t\t\t\t\t<span>{$i18n.t('Refresh guidance after context token growth (0 = off)')}</span>\n\t\t\t\t\t\t<input type=\"number\" min=\"0\" max=\"10000000\" step=\"1\" required class={inputClass}\n\t\t\t\t\t\t\tbind:value={refreshAfterTokens} aria-label={$i18n.t('Guidance refresh tokens')} />\n\t\t\t\t\t\t<span class=\"text-base-500\">{$i18n.t('Mode changes and compaction always refresh guidance. The optional interval uses provider-reported token counts at the next user turn.')}</span>\n\t\t\t\t\t</label>\n\t\t\t\t{/if}\n\t\t\t</div>\n\t\t\t<div>\n\t\t\t\t<span class=\"text-xs font-normal text-base-800 dark:text-base-200\"\n\t\t\t\t\t>{$i18n.t('Options')}</span\n",
+      1
+    ],
+    [
+      "\t\t\t\t\t\t\t<div class=\"ps-8\"><CustomParams compact bind:value={option.params} /></div>\n",
+      "\t\t\t\t\t\t\t<div class=\"ps-8 space-y-2\">\n\t\t\t\t\t\t\t\t<CustomParams compact bind:value={option.params} />\n\t\t\t\t\t\t\t\t{#if composer}\n\t\t\t\t\t\t\t\t\t<div class=\"grid grid-cols-2 gap-2\">\n\t\t\t\t\t\t\t\t\t\t{#if composer !== 'icon'}\n\t\t\t\t\t\t\t\t\t\t\t<label class=\"block text-xs\">\n\t\t\t\t\t\t\t\t\t\t\t\t<span>{$i18n.t('Composer text')}</span>\n\t\t\t\t\t\t\t\t\t\t\t\t<input class={inputClass} bind:value={option.composerText}\n\t\t\t\t\t\t\t\t\t\t\t\t\tmaxlength=\"80\" placeholder={option.label} />\n\t\t\t\t\t\t\t\t\t\t\t</label>\n\t\t\t\t\t\t\t\t\t\t{/if}\n\t\t\t\t\t\t\t\t\t\t{#if composer !== 'text'}\n\t\t\t\t\t\t\t\t\t\t\t<label class=\"block text-xs\">\n\t\t\t\t\t\t\t\t\t\t\t\t<span>{$i18n.t('Composer icon')}</span>\n\t\t\t\t\t\t\t\t\t\t\t\t<select class={inputClass} bind:value={option.composerIcon}>\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"\">{$i18n.t('Default')}</option>\n\t\t\t\t\t\t\t\t\t\t\t\t\t{#each icons as icon}\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t<option value={icon}>{icon}</option>\n\t\t\t\t\t\t\t\t\t\t\t\t\t{/each}\n\t\t\t\t\t\t\t\t\t\t\t\t</select>\n\t\t\t\t\t\t\t\t\t\t\t</label>\n\t\t\t\t\t\t\t\t\t\t{/if}\n\t\t\t\t\t\t\t\t\t</div>\n\t\t\t\t\t\t\t\t{/if}\n\t\t\t\t\t\t\t\t<label class=\"block text-xs\">\n\t\t\t\t\t\t\t\t\t<span>{$i18n.t('Developer guidance')}</span>\n\t\t\t\t\t\t\t\t\t<textarea class={inputClass + ' resize-y rounded border border-base-200 p-1.5 dark:border-base-700'}\n\t\t\t\t\t\t\t\t\t\tbind:value={option.developerHint} rows=\"3\" maxlength=\"8000\"\n\t\t\t\t\t\t\t\t\t\tplaceholder={$i18n.t('Optional. Applies until superseded in saved chats.')} />\n\t\t\t\t\t\t\t\t</label>\n\t\t\t\t\t\t\t</div>\n",
+      1
+    ],
+    [
+      "\t\t\t\t\t\toptions.some((option) => !option.label.trim())}",
+      "\t\t\t\t\t\toptions.some((option) => !option.label.trim()) ||\n\t\t\t\t\t\t!Number.isInteger(refreshAfterTokens) || refreshAfterTokens < 0 || refreshAfterTokens > 10000000}",
+      1
+    ]
+  ],
+  "src/lib/components/chat/MessageInput/ModelControls.svelte": [
+    [
+      "\timport Knobs from '$lib/components/icons/Knobs.svelte';\n",
+      "\timport Knobs from '$lib/components/icons/Knobs.svelte';\n\timport Bolt from '$lib/components/icons/Bolt.svelte';\n\timport Sparkles from '$lib/components/icons/Sparkles.svelte';\n\timport CodeBracket from '$lib/components/icons/CodeBracket.svelte';\n\timport Pencil from '$lib/components/icons/Pencil.svelte';\n\timport BookOpen from '$lib/components/icons/BookOpen.svelte';\n\timport GlobeAlt from '$lib/components/icons/GlobeAlt.svelte';\n\timport CheckCircle from '$lib/components/icons/CheckCircle.svelte';\n\timport Wrench from '$lib/components/icons/Wrench.svelte';\n\timport ChatBubble from '$lib/components/icons/ChatBubble.svelte';\n\tconst composerIcons = { knobs: Knobs, bolt: Bolt, sparkles: Sparkles, code: CodeBracket, pencil: Pencil,\n\t\tbook: BookOpen, globe: GlobeAlt, check: CheckCircle, wrench: Wrench, chat: ChatBubble };\n",
+      1
+    ],
+    [
+      "\tconst select = async (modelId: string, controlId: string, value: string) => {\n",
+      "\tconst select = async (modelId: string, controlId: string, value: string) => {\n\t\tif (saving || (modelControls[modelId]?.[controlId] ?? '') === value) return;\n",
+      1
+    ],
+    [
+      "{#if controlsAllowed || available.length > 0}\n",
+      "{#if selectedModels.length === 1 && available.length === 1}\n\t{@const model = available[0]}\n\t{#each Object.entries(localizeModelControls(model, $i18n.language)) as [key, control] (key)}\n\t\t{#if control.composer}\n\t\t\t{@const option = control.options[modelControls[model.id]?.[key] ?? control.default ?? '']}\n\t\t\t{@const caption = option?.composer_text || option?.label || $i18n.t('Default')}\n\t\t\t<Dropdown align=\"end\" visualViewportAware maxHeight=\"min(21rem, calc(100dvh - 2rem))\">\n\t\t\t\t<Tooltip content={control.label + ': ' + caption} allowHTML={false} placement=\"top\">\n\t\t\t\t\t<button type=\"button\" disabled={saving} aria-label={control.label + ': ' + caption}\n\t\t\t\t\t\tdata-model-control={key} aria-haspopup=\"menu\"\n\t\t\t\t\t\tclass=\"flex min-w-0 max-w-[7rem] shrink items-center justify-center gap-1 self-center rounded-lg px-1.5 py-1 text-[0.8125rem] text-base-600 hover:bg-base-100/60 dark:text-base-300 dark:hover:bg-base-800/40\">\n\t\t\t\t\t\t{#if control.composer !== 'text'}\n\t\t\t\t\t\t\t<svelte:component this={composerIcons[option?.composer_icon ?? 'knobs'] ?? Knobs} className=\"size-4 shrink-0\" />\n\t\t\t\t\t\t{/if}\n\t\t\t\t\t\t{#if control.composer !== 'icon'}\n\t\t\t\t\t\t\t<span class=\"truncate\">{caption}</span>\n\t\t\t\t\t\t{/if}\n\t\t\t\t\t</button>\n\t\t\t\t</Tooltip>\n\t\t\t\t<div slot=\"content\">\n\t\t\t\t\t<DropdownMenu className=\"w-60 max-w-[calc(100vw-2rem)] overflow-y-auto scrollbar-thin\">\n\t\t\t\t\t\t{#if control.display === 'slider'}\n\t\t\t\t\t\t\t<ModelControlSlider {control} value={modelControls[model.id]?.[key] ?? ''} disabled={saving}\n\t\t\t\t\t\t\t\ton:change={(event) => select(model.id, key, event.detail)} />\n\t\t\t\t\t\t{:else}\n\t\t\t\t\t\t\t{@render choices(model, key, control)}\n\t\t\t\t\t\t{/if}\n\t\t\t\t\t</DropdownMenu>\n\t\t\t\t</div>\n\t\t\t</Dropdown>\n\t\t{/if}\n\t{/each}\n{/if}\n\n{#if controlsAllowed || available.length > 0}\n",
+      1
+    ]
+  ],
+  "src/lib/components/chat/MessageInput.svelte": [
+    [
+      "\t$: selectedModelIds = atSelectedModel !== undefined ? [atSelectedModel.id] : selectedModels;\n",
+      "\t$: selectedModelIds = atSelectedModel !== undefined ? [atSelectedModel.id] : selectedModels;\n\t// Count the same ACL-filtered, non-hidden entries the native selector exposes.\n\t$: selectableModels = ($models ?? []).filter((model) => !model.info?.meta?.hidden);\n\t$: hideSingleModelSelector = $models !== null &&\n\t\t$config?.ui?.visibility?.['chat.single_model_selector'] === false &&\n\t\t(selectableModels.length === 0 || (selectableModels.length === 1 &&\n\t\t\tselectedModels.length === 1 && selectedModels[0] === selectableModels[0].id));\n",
+      1
+    ],
+    [
+      "onModel: () => modelSelector?.open(),",
+      "onModel: () => { if (!hideSingleModelSelector) modelSelector?.open(); },",
+      1
+    ],
+    [
+      "<div class=\"flex min-w-0 max-w-[10rem] items-center sm:max-w-[13rem]\">",
+      "<div class=\"flex min-w-0 max-w-[10rem] items-center sm:max-w-[13rem]\" class:hidden={hideSingleModelSelector} data-composer-model-selector>",
+      1
+    ]
+  ],
+  "src/lib/utils/ui-visibility.ts": [
+    [
+      "\t'chat.capture': 'Capture',\n",
+      "\t'chat.capture': 'Capture',\n\t'chat.single_model_selector': 'Model selector when at most one model is available',\n",
+      1
+    ]
+  ],
+  "src/lib/utils/localizedContent.ts": [
+    [
+      "\t\t\tstrings[`model_controls.${key}.options.${value}.label`] = option.label;\n",
+      "\t\t\tstrings[`model_controls.${key}.options.${value}.label`] = option.label;\n\t\t\tif (option.composer_text) strings[`model_controls.${key}.options.${value}.composer_text`] = option.composer_text;\n",
+      1
+    ],
+    [
+      "\t\t\t\t\t\t\t{ ...option, label: translate(option.label, `${key}.options.${value}.label`) }\n",
+      "\t\t\t\t\t\t\t{ ...option, label: translate(option.label, `${key}.options.${value}.label`),\n\t\t\t\t\t\t\t\tcomposer_text: translate(option.composer_text, `${key}.options.${value}.composer_text`) }\n",
+      1
+    ]
+  ]
+}
