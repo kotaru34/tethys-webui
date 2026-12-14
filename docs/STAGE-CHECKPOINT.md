@@ -39,3 +39,12 @@ Production checkpoint remains CP07. No cutover authorized by this record.
 - Automated Chromium runtime and fixture signin succeeded, but fixture-specific hardcoded control names and later strict schema comparison produced false-negative/inconclusive assertions. Manual UI acceptance supersedes those assertions; no change to operator-configured model controls. Do not rerun browser scripts solely to force a green result.
 - Temporary LAN proxy and scoped UFW rule used for manual test; operator instructed to stop proxy and remove rule. Cleanup not independently confirmed.
 - Functional staging acceptance complete. Production CP07 unchanged. CP08 cutover remains pending final security configuration, intended group Search ACL, network egress review (actual router fault injection deferred by operator), fresh coordinated backup and rollback preparation. Never promote staging clone or staging vector schema as live data.
+
+## Production preflight — operator confirmed
+
+- Live counts: 3 users, 19 chats, 586 messages, 177 files, 2 models, 1 tool; 0 memory and knowledge rows, no Chroma DB. Data 489357473 bytes; energy 438272 bytes; 126174101504 bytes free.
+- Exact native pin and intended LainLounge model/Search read ACL confirmed; two ordinary group members, no public Search grants. No ACL reassignment needed.
+- Production uses bridge, original 3000 port binding and unless-stopped restart; explicit signing key present. Existing CORS wildcard and advanced parameter permissions require tightening. Actual browser origin was not established by preflight.
+- Stage PostgreSQL TLS, empty 384-dimensional table, no public vector table. Stage LAN proxy inactive; temporary UFW rule remains.
+- Cutover candidate script 0c1e79c8ae5f757edcbccd7e1438f43ff1818556 prepared; not executed. Operator must provide actual approved origin(s), stop concurrent activity, explicitly authorize maintenance, and authenticate locally. Fresh cold data archive, separate restored volume, isolated boot, independent PG schema, original energy mount and signing key, original stopped container retained. Automatic rollback only before production publication attempt; after publication operator must preserve new writes separately. Local backup is not off-host disaster recovery.
+- No new public admission. Historical Search router structural and synthetic mechanism evidence does not establish current packet-level egress/redirect/DNS proof. Real router fault injection remains explicitly deferred. Production cutover and acceptance outstanding.
