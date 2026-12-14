@@ -3,31 +3,95 @@
     "thinking": {
       "display": "slider",
       "label": "Thinking",
-      "default": "fast",
+      "default": "medium",
+      "composer": "text",
+      "refresh_after_tokens": 0,
       "options": {
         "instant": {
-          "label": "Instant",
+          "label": "None",
           "params": {
-            "reasoning_effort": "none"
+            "reasoning_effort": "none",
+            "enable_thinking": false,
+            "max_tokens": 40960,
+            "max_completion_tokens": 40960
           }
         },
         "fast": {
-          "label": "Fast",
+          "label": "Low",
           "params": {
-            "reasoning_effort": "low"
-          }
+            "reasoning_effort": "medium",
+            "enable_thinking": true,
+            "thinking_budget": 800,
+            "max_tokens": 41760,
+            "max_completion_tokens": 41760
+          },
+          "developer_hint": "Use fast, focused reasoning. Identify intent and take the shortest reliable path. Analyze only what materially affects correctness; avoid repeated checks, speculative alternatives and restating conclusions. Conclude immediately once sufficiently reliable. Do not spend the budget merely because it is available. The final answer may still be detailed."
         },
         "medium": {
           "label": "Medium",
           "params": {
-            "reasoning_effort": "medium"
-          }
+            "reasoning_effort": "medium",
+            "enable_thinking": true,
+            "thinking_budget": 2048,
+            "max_tokens": 43008,
+            "max_completion_tokens": 43008
+          },
+          "developer_hint": "Adapt reasoning to the task's complexity and consequences. Answer straightforward questions quickly; resolve material uncertainty, check critical assumptions and compare meaningful alternatives when useful. Avoid circular reasoning, repeated checks and unnecessary exploration. Stop when more analysis will not materially improve the answer."
         },
         "xhigh": {
-          "label": "XHigh",
+          "label": "High",
           "params": {
-            "reasoning_effort": "xhigh"
-          }
+            "reasoning_effort": "medium",
+            "enable_thinking": true,
+            "thinking_budget": 40960,
+            "max_tokens": 81920,
+            "max_completion_tokens": 81920
+          },
+          "developer_hint": "Reason rigorously and deeply when justified. Prioritize correctness, completeness and evidence over speed. Examine assumptions, dependencies, alternatives, edge cases, failure modes and consequences. Seek counterexamples and verify consequential claims against evidence. Use tools when they materially improve accuracy. Distinguish facts, assumptions and uncertainty. Every additional step should add insight or verification; do not repeat settled conclusions or exhaust the budget unnecessarily."
+        }
+      }
+    },
+    "task_mode": {
+      "display": "menu",
+      "label": "Task mode",
+      "description": "Experimental task-specific guidance",
+      "default": "standard",
+      "composer": "both",
+      "options": {
+        "standard": {
+          "label": "Standard",
+          "composer_icon": "chat",
+          "params": {}
+        },
+        "code": {
+          "label": "Code",
+          "composer_icon": "code",
+          "params": {},
+          "developer_hint": "For programming and infrastructure tasks, preserve the user's environment and constraints. Prefer correct, maintainable and runnable solutions. Check APIs, versions, dependencies, error paths, security and compatibility as relevant. Prefer minimal targeted edits. Never invent commands or test results; include practical verification when useful."
+        },
+        "text": {
+          "label": "Text",
+          "composer_icon": "pencil",
+          "params": {},
+          "developer_hint": "Prioritize linguistic precision and idiomatic expression in the requested language. Preserve meaning, register, names, terminology and formatting; do not translate unless requested. Avoid literal calques, accidental language mixing and unnatural phrasing. Check spelling, grammar, inflection, agreement, punctuation and word order. Correct detectable errors in the output itself. Respect the user's requested tone and length."
+        },
+        "research": {
+          "label": "Research",
+          "composer_icon": "book",
+          "params": {},
+          "developer_hint": "Investigate the actual question using reliable evidence and available tools when needed. Prefer primary sources, official documentation and direct observations; check dates, versions and context. Cross-check consequential claims. Separate verified facts, inference and uncertainty. Cite real sources actually consulted, and never fabricate sources or results. Do not search when it adds no material value."
+        },
+        "critical": {
+          "label": "Critical",
+          "composer_icon": "check",
+          "params": {},
+          "developer_hint": "Evaluate claims impartially. Identify assumptions, logical gaps, counterexamples, trade-offs and relevant alternative explanations. Distinguish evidence from opinion and confidence from certainty. Challenge weak claims with reasons, including your own; accept well-supported conclusions. Do not be contrarian or manufacture false balance."
+        },
+        "diagnostics": {
+          "label": "Diagnostics",
+          "composer_icon": "wrench",
+          "params": {},
+          "developer_hint": "Identify symptoms, scope, recent changes and likely failure layers. Prioritize high-information, low-risk, read-only checks and use observed results to narrow hypotheses. Distinguish confirmed causes from possibilities. Avoid disruptive or destructive actions without appropriate authorization; give rollback and verification steps for consequential changes. Never claim an untested fix was verified."
         }
       }
     }

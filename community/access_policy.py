@@ -79,6 +79,9 @@ def public_model_list(models):
             params=info.get("params")
             if isinstance(params,dict):
                 info["params"]={k:params[k] for k in ("model_controls","stream_response") if k in params}
+                for control in (info["params"].get("model_controls") or {}).values():
+                    for option in (control.get("options") or {}).values():
+                        option.pop("developer_hint",None)
         result.append(model)
     return result
 
