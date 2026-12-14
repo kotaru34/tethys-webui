@@ -16,3 +16,7 @@ The frontend uses the authenticated role and renders only final assistant text, 
 - Test separate admin, approved and pending accounts; inject unique marker strings in every hidden field; assert markers absent from raw browser HTTP, WebSocket, exports and recovery; verify normal multi-turn tool calls still work. Test with the real provider and model controls.
 
 Do not deploy the combined image on the live server until the security gate and native permission tests pass. No secrets or production data in fixtures.
+
+## Inherited resource policy (development)
+
+Community chat must use a reviewed direct provider, not a router, pipe or external pipeline. Global/model filters and pipeline inlet/outlet are skipped for non-admin chat processing. Inherited model knowledge and skill activation/authoring are disabled for ordinary requests; admin behavior remains unchanged. User and folder attachments still require native ACLs. The combined fixture verifies global filter isolation with a real synthetic filter; model knowledge/skill marker tests, model prompt/default parameter review, alternative entry points, native ACL and network isolation remain release gates. Do not equate this slice with full confidentiality.

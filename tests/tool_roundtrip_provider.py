@@ -7,6 +7,12 @@ ANSWER="Tethys fixture tool round-trip complete."
 
 def handle_tool_fixture(payload,chunk):
     messages=payload.get("messages") or []
+    if any(m.get("role")=="user" and "TETHYS_FILTER_SCOPE_FIXTURE" in str(m.get("content")) for m in messages if isinstance(m,dict)):
+        found=any("TETHYS_GLOBAL_FILTER_SENTINEL" in str(m.get("content")) for m in messages if isinstance(m,dict))
+        answer="Admin filter observed." if found else "Community filter isolated."
+        chunk(choices=[{"index":0,"delta":{"content":answer},"finish_reason":None}])
+        chunk(choices=[{"index":0,"delta":{},"finish_reason":"stop"}])
+        return True
     if any(m.get("role")=="user" and "TETHYS_MCP_FIXTURE" in str(m.get("content")) for m in messages if isinstance(m,dict)):
         names={x.get("function",{}).get("name") for x in payload.get("tools",[]) if isinstance(x,dict)}
         if any("private-fixture" in n or "private_fixture" in n for n in names if isinstance(n,str)):

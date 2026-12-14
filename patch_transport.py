@@ -114,6 +114,32 @@ def patch_socket(s):
     return s[:start]+part+s[end:]
 
 def patch_middleware(s):
+    # Community requests must not inherit privileged model resources or global
+    # filters. These are execution-time restrictions, not model-menu redaction.
+    s=replace(s,"async def process_chat_payload(request, form_data, user, metadata, model):\n",
+        "async def process_chat_payload(request, form_data, user, metadata, model):\n"
+        "    if user.role != 'admin' and (model.get('owned_by') == 'router' or model.get('pipe') or 'pipeline' in model):\n"
+        "        raise HTTPException(403, 'Community model must use a reviewed direct provider')\n")
+    a="await get_filter_functions(request, model, metadata.get('filter_ids', [])) if ENABLE_FUNCTIONS else []"
+    if s.count(a)!=3:raise ValueError("unexpected filter resolution sites")
+    s=s.replace(a,a.replace("if ENABLE_FUNCTIONS else","if ENABLE_FUNCTIONS and user.role == 'admin' else"))
+    s=replace(s,"    if ENABLE_FUNCTIONS:\n        filter_functions = await get_filter_functions(request, model, metadata.get('filter_ids', []))",
+        "    if ENABLE_FUNCTIONS and user.role == 'admin':\n        filter_functions = await get_filter_functions(request, model, metadata.get('filter_ids', []))")
+    s=replace(s,"        form_data = await process_pipeline_inlet_filter(request, form_data, user, models)",
+        "        if user.role == 'admin':\n            form_data = await process_pipeline_inlet_filter(request, form_data, user, models)")
+    s=replace(s,"    is_unsaved_chat = not is_saved_chat_id(chat_id)\n    try:\n        filter_functions = (",
+        "    if user.role != 'admin':\n        return\n    is_unsaved_chat = not is_saved_chat_id(chat_id)\n    try:\n        filter_functions = (")
+    s=replace(s,"    if model_knowledge and metadata.get('params', {}).get('function_calling') == 'legacy':",
+        "    if user.role == 'admin' and model_knowledge and metadata.get('params', {}).get('function_calling') == 'legacy':")
+    s=replace(s,"    can_author_skills = (\n        use_builtin_tools",
+        "    can_author_skills = (\n        user.role == 'admin' and use_builtin_tools")
+    s=replace(s,"    model_builtin_tools = model.get('info', {}).get('meta', {}).get('builtinTools') or {}\n    skill_tools_enabled",
+        "    model_builtin_tools = model.get('info', {}).get('meta', {}).get('builtinTools') or {}\n"
+        "    if user.role != 'admin':\n"
+        "        skill_ids = []\n        activated_skill_ids = set()\n        mentioned_skill_ids = set()\n"
+        "        chat_context['skill_versions'] = {}\n"
+        "        model_builtin_tools = {**model_builtin_tools, 'skills': False}\n"
+        "    skill_tools_enabled")
     s=replace(s,"            stream_sequence = 0\n            stream_size = 0",
         "            from open_webui.utils.tethys_community_projection import SnapshotThrottle, project_output\n"
         "            community_stream = getattr(user, 'role', None) != 'admin'\n"
@@ -183,6 +209,11 @@ def patch_main(s):
     return s
 
 def patch_tools(s):
+    # Model attachments may be readable through the model owner's privileges;
+    # never inherit those attachments into community requests. User/folder
+    # attachments still follow the native ACL checks.
+    s=replace(s,"        ('model', model_meta.get('knowledge') or []),",
+        "        ('model', (model_meta.get('knowledge') or []) if user.role == 'admin' else []),")
     s=replace(s,"    for func in builtin_functions:\n        callable =",
         "    if user.get('role') != 'admin':\n"
         "        from open_webui.utils.tethys_community_access import BUILTINS\n"
