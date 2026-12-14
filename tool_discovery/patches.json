@@ -1,0 +1,152 @@
+{
+  "backend/open_webui/config.py": [
+    [
+      "TOOL_SEARCH_ENGINE = os.getenv('TOOL_SEARCH_ENGINE', 'bm25')\n",
+      "TOOL_SEARCH_ENGINE = os.getenv('TOOL_SEARCH_ENGINE', 'bm25')\nTOOL_SEARCH_TETHYS_INCLUDE_DESCRIPTIONS = os.getenv('TOOL_SEARCH_TETHYS_INCLUDE_DESCRIPTIONS', 'True').lower() == 'true'\nTOOL_SEARCH_TETHYS_DESCRIPTION_MAX_CHARS = max(0, min(2000, int(os.getenv('TOOL_SEARCH_TETHYS_DESCRIPTION_MAX_CHARS', '100'))))\nTOOL_SEARCH_TETHYS_PROMPT = os.getenv('TOOL_SEARCH_TETHYS_PROMPT', '')\nTOOL_SEARCH_TETHYS_MAX_BATCH = max(1, min(20, int(os.getenv('TOOL_SEARCH_TETHYS_MAX_BATCH', '5'))))\nTOOL_SEARCH_TETHYS_NO_PROGRESS_LIMIT = max(1, min(10, int(os.getenv('TOOL_SEARCH_TETHYS_NO_PROGRESS_LIMIT', '3'))))\n",
+      1
+    ],
+    [
+      "    'chat.tool_search.engine': TOOL_SEARCH_ENGINE,\n",
+      "    'chat.tool_search.engine': TOOL_SEARCH_ENGINE,\n    'chat.tool_search.tethys.include_descriptions': TOOL_SEARCH_TETHYS_INCLUDE_DESCRIPTIONS,\n    'chat.tool_search.tethys.description_max_chars': TOOL_SEARCH_TETHYS_DESCRIPTION_MAX_CHARS,\n    'chat.tool_search.tethys.prompt': TOOL_SEARCH_TETHYS_PROMPT,\n    'chat.tool_search.tethys.max_batch': TOOL_SEARCH_TETHYS_MAX_BATCH,\n    'chat.tool_search.tethys.no_progress_limit': TOOL_SEARCH_TETHYS_NO_PROGRESS_LIMIT,\n",
+      1
+    ]
+  ],
+  "backend/open_webui/routers/chats.py": [
+    [
+      "from open_webui.utils.tool_search import DEFAULT_TOOL_SEARCH_DECISIONS_PROMPT, validate_decisions_config\n",
+      "from open_webui.utils.tool_search import DEFAULT_TOOL_SEARCH_DECISIONS_PROMPT, validate_decisions_config\nfrom open_webui.utils.tethys_tool_search import DEFAULT_PROMPT as DEFAULT_TOOL_SEARCH_TETHYS_PROMPT\n",
+      1
+    ],
+    [
+      "    'TOOL_SEARCH_ENGINE': 'chat.tool_search.engine',\n",
+      "    'TOOL_SEARCH_ENGINE': 'chat.tool_search.engine',\n    'TOOL_SEARCH_TETHYS_INCLUDE_DESCRIPTIONS': 'chat.tool_search.tethys.include_descriptions',\n    'TOOL_SEARCH_TETHYS_DESCRIPTION_MAX_CHARS': 'chat.tool_search.tethys.description_max_chars',\n    'TOOL_SEARCH_TETHYS_PROMPT': 'chat.tool_search.tethys.prompt',\n    'TOOL_SEARCH_TETHYS_MAX_BATCH': 'chat.tool_search.tethys.max_batch',\n    'TOOL_SEARCH_TETHYS_NO_PROGRESS_LIMIT': 'chat.tool_search.tethys.no_progress_limit',\n",
+      1
+    ],
+    [
+      "    TOOL_SEARCH_ENGINE: Literal['bm25', 'embeddings', 'decisions', 'structured_outputs'] = 'bm25'\n",
+      "    TOOL_SEARCH_ENGINE: Literal['bm25', 'embeddings', 'decisions', 'structured_outputs', 'tethys'] = 'bm25'\n    TOOL_SEARCH_TETHYS_INCLUDE_DESCRIPTIONS: bool = True\n    TOOL_SEARCH_TETHYS_DESCRIPTION_MAX_CHARS: int = Field(default=100, ge=0, le=2000)\n    TOOL_SEARCH_TETHYS_PROMPT: str = ''\n    TOOL_SEARCH_TETHYS_MAX_BATCH: int = Field(default=5, ge=1, le=20)\n    TOOL_SEARCH_TETHYS_NO_PROGRESS_LIMIT: int = Field(default=3, ge=1, le=10)\n",
+      1
+    ],
+    [
+      "    DEFAULT_TOOL_SEARCH_DECISIONS_PROMPT: str = DEFAULT_TOOL_SEARCH_DECISIONS_PROMPT\n",
+      "    DEFAULT_TOOL_SEARCH_DECISIONS_PROMPT: str = DEFAULT_TOOL_SEARCH_DECISIONS_PROMPT\n    DEFAULT_TOOL_SEARCH_TETHYS_PROMPT: str = DEFAULT_TOOL_SEARCH_TETHYS_PROMPT\n",
+      1
+    ],
+    [
+      "    config['DEFAULT_TOOL_SEARCH_DECISIONS_PROMPT'] = DEFAULT_TOOL_SEARCH_DECISIONS_PROMPT\n",
+      "    config['DEFAULT_TOOL_SEARCH_DECISIONS_PROMPT'] = DEFAULT_TOOL_SEARCH_DECISIONS_PROMPT\n    config['DEFAULT_TOOL_SEARCH_TETHYS_PROMPT'] = DEFAULT_TOOL_SEARCH_TETHYS_PROMPT\n",
+      1
+    ],
+    [
+      "field.startswith(('TOOL_SEARCH_DECISIONS_', 'TOOL_SEARCH_STRUCTURED_OUTPUTS_', 'TOOL_PERMISSIONS_AUTO_'))",
+      "field.startswith(('TOOL_SEARCH_DECISIONS_', 'TOOL_SEARCH_STRUCTURED_OUTPUTS_', 'TOOL_PERMISSIONS_AUTO_', 'TOOL_SEARCH_TETHYS_'))",
+      1
+    ]
+  ],
+  "backend/open_webui/utils/tool_search.py": [
+    [
+      "from open_webui.utils.misc import add_or_update_system_message\n",
+      "from open_webui.utils.misc import add_or_update_system_message\nfrom open_webui.utils.tethys_tool_search import (\n    SCHEMA_TOOL_NAME, build_catalog, get_tool_schemas, make_instruction,\n)\n",
+      1
+    ],
+    [
+      "    deferred = select_deferred_tools(tools_dict, config) if config else []\n",
+      "    tethys = bool(config and await Config.get('chat.tool_search.engine', 'bm25') == 'tethys')\n    if tethys and SCHEMA_TOOL_NAME in names:\n        return set()\n    deferred = select_deferred_tools(tools_dict, config) if config else []\n",
+      1
+    ],
+    [
+      "    metadata['deferred_tools'] = deferred\n    form_data['messages'] = add_or_update_system_message(\n        '<available_tools>\\n'\n        f'Use `{SEARCH_TOOL_NAME}` to discover available capabilities with a short keyword query or an exact '\n        'tool name and get the full definitions of matching tools. '\n        f'Then use `{CALL_TOOL_NAME}` with a `calls` array of one or more objects, each with `tool_name` '\n        'set to the exact tool name and `params` set to a JSON-encoded object containing its arguments. '\n        'Batch independent calls together; wait for results before calling tools that depend on them. '\n        'Do not call deferred tools directly. '\n        'Never tell the user a capability is unavailable without searching first.\\n'\n        f'{build_deferred_tools_listing(tools_dict, deferred) if config[\"list_tools\"] else \"\"}'\n        '</available_tools>',\n        form_data['messages'],\n        append=True,\n    )\n    tools_dict[SEARCH_TOOL_NAME] = {\n        'tool_id': f'builtin:{SEARCH_TOOL_NAME}',\n        'hidden': True,\n        'callable': await get_async_tool_function_and_apply_extra_params(\n            search_tools,\n            {**(extra_params or {}), '__metadata__': metadata},\n            get_builtin_function_introspection(search_tools),\n        ),\n        'spec': get_builtin_tool_spec(search_tools),\n        'type': 'builtin',\n    }\n",
+      "    metadata['deferred_tools'] = deferred\n    if tethys:\n        settings = await Config.get_many(\n            'chat.tool_search.tethys.include_descriptions',\n            'chat.tool_search.tethys.description_max_chars',\n            'chat.tool_search.tethys.prompt',\n            'chat.tool_search.tethys.max_batch',\n            'chat.tool_search.tethys.no_progress_limit',\n        )\n        candidates = {name: tools_dict[name]['spec'] for name in deferred}\n        catalog = build_catalog(\n            candidates,\n            settings['chat.tool_search.tethys.include_descriptions'],\n            settings['chat.tool_search.tethys.description_max_chars'],\n        )\n        metadata['tethys_tool_search'] = {\n            'catalog': catalog,\n            'list_tools': config['list_tools'],\n            'max_batch': settings['chat.tool_search.tethys.max_batch'],\n            'no_progress_limit': settings['chat.tool_search.tethys.no_progress_limit'],\n        }\n        form_data['messages'] = add_or_update_system_message(\n            make_instruction(settings['chat.tool_search.tethys.prompt'], catalog, config['list_tools']),\n            form_data['messages'],\n            append=True,\n        )\n        tools_dict[SCHEMA_TOOL_NAME] = {\n            'tool_id': f'builtin:{SCHEMA_TOOL_NAME}',\n            'hidden': (extra_params or {}).get('__user__', {}).get('role') != 'admin',\n            'callable': await get_async_tool_function_and_apply_extra_params(\n                get_tool_schemas,\n                {**(extra_params or {}), '__metadata__': metadata},\n                get_builtin_function_introspection(get_tool_schemas),\n            ),\n            'spec': get_builtin_tool_spec(get_tool_schemas),\n            'type': 'builtin',\n        }\n    else:\n        form_data['messages'] = add_or_update_system_message(\n            '<available_tools>\\n'\n            f'Use `{SEARCH_TOOL_NAME}` to discover available capabilities with a short keyword query or an exact '\n            'tool name and get the full definitions of matching tools. '\n            f'Then use `{CALL_TOOL_NAME}` with a `calls` array of one or more objects, each with `tool_name` '\n            'set to the exact tool name and `params` set to a JSON-encoded object containing its arguments. '\n            'Batch independent calls together; wait for results before calling tools that depend on them. '\n            'Do not call deferred tools directly. '\n            'Never tell the user a capability is unavailable without searching first.\\n'\n            f'{build_deferred_tools_listing(tools_dict, deferred) if config[\"list_tools\"] else \"\"}'\n            '</available_tools>',\n            form_data['messages'],\n            append=True,\n        )\n        tools_dict[SEARCH_TOOL_NAME] = {\n            'tool_id': f'builtin:{SEARCH_TOOL_NAME}',\n            'hidden': True,\n            'callable': await get_async_tool_function_and_apply_extra_params(\n                search_tools,\n                {**(extra_params or {}), '__metadata__': metadata},\n                get_builtin_function_introspection(search_tools),\n            ),\n            'spec': get_builtin_tool_spec(search_tools),\n            'type': 'builtin',\n        }\n",
+      1
+    ],
+    [
+      "                'Invoke one or more tools found by search_tools in a single batch. Each call uses the exact '\n",
+      "                f'Invoke one or more tools found by {SCHEMA_TOOL_NAME if tethys else SEARCH_TOOL_NAME} in a single batch. Each call uses the exact '\n",
+      1
+    ],
+    [
+      "'tool_name': {'type': 'string', 'description': 'Exact name from search_tools.'},",
+      "'tool_name': {'type': 'string', 'description': f'Exact name from {SCHEMA_TOOL_NAME if tethys else SEARCH_TOOL_NAME}.'},",
+      1
+    ],
+    [
+      "        if name in {SEARCH_TOOL_NAME, CALL_TOOL_NAME}:\n",
+      "        if name == SCHEMA_TOOL_NAME and tools.get(name, {}).get('tool_id') == f'builtin:{SCHEMA_TOOL_NAME}':\n            raise ValueError('Call get_tool_schemas directly to load definitions.')\n        if name in {SEARCH_TOOL_NAME, CALL_TOOL_NAME}:\n",
+      1
+    ]
+  ],
+  "backend/open_webui/utils/middleware.py": [
+    [
+      "from open_webui.utils.tool_search import apply_tool_search, resolve_tool_call, split_tool_call_batches\n",
+      "from open_webui.utils.tool_search import apply_tool_search, resolve_tool_call, split_tool_call_batches\nfrom open_webui.utils.tethys_tool_search import refresh_context as refresh_tethys_context, next_no_progress as tethys_next_no_progress\n",
+      1
+    ],
+    [
+      "    metadata['initial_output'] = initial_output\n",
+      "    metadata['initial_output'] = initial_output\n    refresh_tethys_context(metadata, form_data['messages'])\n",
+      1
+    ],
+    [
+      "    normalize_messages_for_model(form_data)\n\n    while True:\n",
+      "    normalize_messages_for_model(form_data)\n    refresh_tethys_context(metadata, form_data['messages'])\n\n    while True:\n",
+      1
+    ],
+    [
+      "                tool_call_iterations = 0\n",
+      "                tool_call_iterations = 0\n                tethys_no_progress = 0\n",
+      1
+    ],
+    [
+      "                    if any(call.get('status') == 'pending' for call in response_tool_calls):\n",
+      "                    if metadata.get('tethys_tool_search') is not None:\n                        tethys_no_progress = tethys_next_no_progress(tethys_no_progress, response_tool_calls, results)\n                        if tethys_no_progress >= metadata['tethys_tool_search']['no_progress_limit']:\n                            stop_reason = stop_reason or 'Tethys schema discovery made no progress; finish with available tools and results.'\n\n                    if any(call.get('status') == 'pending' for call in response_tool_calls):\n",
+      1
+    ],
+    [
+      "\n                        new_form_data = normalize_messages_for_model(new_form_data)\n",
+      "\n                        new_form_data = normalize_messages_for_model(new_form_data)\n                        refresh_tethys_context(metadata, new_form_data['messages'])\n",
+      1
+    ],
+    [
+      "\n                            new_form_data = normalize_messages_for_model(new_form_data)\n",
+      "\n                            new_form_data = normalize_messages_for_model(new_form_data)\n                            refresh_tethys_context(metadata, new_form_data['messages'])\n",
+      1
+    ]
+  ],
+  "src/lib/components/admin/Settings/Features.svelte": [
+    [
+      "\tlet defaultDecisionsPrompt = '';\n",
+      "\tlet defaultDecisionsPrompt = '';\n\tlet defaultTethysPrompt = '';\n",
+      1
+    ],
+    [
+      "\t\t\tDEFAULT_TOOL_SEARCH_DECISIONS_PROMPT = '',\n",
+      "\t\t\tDEFAULT_TOOL_SEARCH_DECISIONS_PROMPT = '',\n\t\t\tDEFAULT_TOOL_SEARCH_TETHYS_PROMPT = '',\n",
+      1
+    ],
+    [
+      "\t\t\tDEFAULT_TOOL_SEARCH_DECISIONS_PROMPT?: string;\n",
+      "\t\t\tDEFAULT_TOOL_SEARCH_DECISIONS_PROMPT?: string;\n\t\t\tDEFAULT_TOOL_SEARCH_TETHYS_PROMPT?: string;\n",
+      1
+    ],
+    [
+      "\t\tdefaultDecisionsPrompt = DEFAULT_TOOL_SEARCH_DECISIONS_PROMPT;\n",
+      "\t\tdefaultDecisionsPrompt = DEFAULT_TOOL_SEARCH_DECISIONS_PROMPT;\n\t\tdefaultTethysPrompt = DEFAULT_TOOL_SEARCH_TETHYS_PROMPT;\n",
+      1
+    ],
+    [
+      "\t\tTOOL_SEARCH_ENGINE: $i18n.t('settings.admin.interface.toolSearchEngine.label'),\n",
+      "\t\tTOOL_SEARCH_ENGINE: $i18n.t('settings.admin.interface.toolSearchEngine.label'),\n\t\tTOOL_SEARCH_TETHYS_INCLUDE_DESCRIPTIONS: 'Include short tool descriptions',\n\t\tTOOL_SEARCH_TETHYS_DESCRIPTION_MAX_CHARS: 'Tool description length',\n\t\tTOOL_SEARCH_TETHYS_PROMPT: 'Tool schema instructions',\n\t\tTOOL_SEARCH_TETHYS_MAX_BATCH: 'Maximum schemas per request',\n\t\tTOOL_SEARCH_TETHYS_NO_PROGRESS_LIMIT: 'Consecutive no-progress rounds',\n",
+      1
+    ],
+    [
+      "\t\t\t\t\t\t\t<option value=\"bm25\">BM25</option>\n",
+      "\t\t\t\t\t\t\t<option value=\"bm25\">BM25</option>\n\t\t\t\t\t\t\t<option value=\"tethys\">Tethys</option>\n",
+      1
+    ],
+    [
+      "\t\t\t\t\t{#if chatConfig.TOOL_SEARCH_ENGINE === 'embeddings'}\n",
+      "\t\t\t\t\t{#if chatConfig.TOOL_SEARCH_ENGINE === 'tethys'}\n\t\t\t\t\t\t<p class=\"text-xs text-base-500 dark:text-base-400\">\n\t\t\t\t\t\t\tTethys loads schemas by exact tool name. No lexical or semantic ranking.\n\t\t\t\t\t\t\tList Deferred Tools below controls whether the catalog is in the system prompt or loaded on demand.\n\t\t\t\t\t\t</p>\n\t\t\t\t\t\t<AdminSettingRow label=\"Include short tool descriptions\"\n\t\t\t\t\t\t\tdescription=\"Include descriptions next to names in the catalog.\" let:labelId>\n\t\t\t\t\t\t\t<Switch bind:state={chatConfig.TOOL_SEARCH_TETHYS_INCLUDE_DESCRIPTIONS} ariaLabelledbyId={labelId} />\n\t\t\t\t\t\t</AdminSettingRow>\n\t\t\t\t\t\t{#if chatConfig.TOOL_SEARCH_TETHYS_INCLUDE_DESCRIPTIONS}\n\t\t\t\t\t\t\t<AdminSettingField label=\"Tool description length\" description=\"Maximum characters per description. 0 means names only.\" forId=\"tethys-description-length\">\n\t\t\t\t\t\t\t\t<input id=\"tethys-description-length\" type=\"number\" min=\"0\" max=\"2000\" step=\"1\" class={inputClass}\n\t\t\t\t\t\t\t\t\tbind:value={chatConfig.TOOL_SEARCH_TETHYS_DESCRIPTION_MAX_CHARS} required />\n\t\t\t\t\t\t\t</AdminSettingField>\n\t\t\t\t\t\t{/if}\n\t\t\t\t\t\t<AdminSettingField label=\"Tool schema instructions\"\n\t\t\t\t\t\t\tdescription=\"System instructions for schema loading and tool use. Leave empty to use the Tethys default. Changes apply to subsequent requests.\"\n\t\t\t\t\t\t\tforId=\"tethys-tool-prompt\">\n\t\t\t\t\t\t\t<Textarea id=\"tethys-tool-prompt\" className={textareaClass}\n\t\t\t\t\t\t\t\tbind:value={chatConfig.TOOL_SEARCH_TETHYS_PROMPT} maxSize={300} placeholder={defaultTethysPrompt} />\n\t\t\t\t\t\t</AdminSettingField>\n\t\t\t\t\t\t<AdminSettingField label=\"Maximum schemas per request\" description=\"Upper limit on exact names in one schema-loading call.\" forId=\"tethys-schema-batch\">\n\t\t\t\t\t\t\t<input id=\"tethys-schema-batch\" type=\"number\" min=\"1\" max=\"20\" step=\"1\" class={inputClass}\n\t\t\t\t\t\t\t\tbind:value={chatConfig.TOOL_SEARCH_TETHYS_MAX_BATCH} required />\n\t\t\t\t\t\t</AdminSettingField>\n\t\t\t\t\t\t<AdminSettingField label=\"Consecutive no-progress rounds\"\n\t\t\t\t\t\t\tdescription=\"Finish the current response after this many consecutive schema-only rounds with no new schema or catalog. Ordinary tool calls are unaffected.\"\n\t\t\t\t\t\t\tforId=\"tethys-no-progress\">\n\t\t\t\t\t\t\t<input id=\"tethys-no-progress\" type=\"number\" min=\"1\" max=\"10\" step=\"1\" class={inputClass}\n\t\t\t\t\t\t\t\tbind:value={chatConfig.TOOL_SEARCH_TETHYS_NO_PROGRESS_LIMIT} required />\n\t\t\t\t\t\t</AdminSettingField>\n\t\t\t\t\t{:else if chatConfig.TOOL_SEARCH_ENGINE === 'embeddings'}\n",
+      1
+    ]
+  ]
+}

@@ -16,6 +16,9 @@ def fixture_called(messages,call_id):
                if isinstance(c,dict))
 
 def handle_tool_fixture(payload,chunk):
+    from tethys_schema_provider import handle
+    if handle(payload,chunk):
+        return True
     messages=payload.get("messages") or []
     if any(m.get("role")=="user" and "TETHYS_INHERITED_SCOPE_FIXTURE" in str(m.get("content")) for m in messages if isinstance(m,dict)):
         body=str(messages)
