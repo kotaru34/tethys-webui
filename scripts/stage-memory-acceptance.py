@@ -109,6 +109,7 @@ def main():
             active = login(email, password)
             check(active["role"] == "user" and active["id"] == u["id"], "manual approval failed")
             users[-1]["token"] = active["token"]
+            users[-1]["approved"] = True
             check(call("/api/models", active["token"])["data"] == [], "user without native model grant sees model")
         print("PASS pending, self-promotion denied, admin approval, native model ACL", flush=True)
         # Identical semantic topic, different unique markers; exercise native add
@@ -146,7 +147,7 @@ def main():
                 if i < len(mems):
                     check(call("/api/v1/memories/" + mems[i], u["token"], method="DELETE") is True, "fixture memory deletion failed")
                 # Also remove possible partial SQL rows after a failed embedding.
-                if i < len(mems) or len(users) == 2:
+                if u.get("approved"):
                     for m in call("/api/v1/memories/", u["token"]):
                         check(call("/api/v1/memories/" + m["id"], u["token"], method="DELETE") is True, "partial fixture memory deletion failed")
             except Exception:
