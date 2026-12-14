@@ -71,8 +71,23 @@ def handle_tool_fixture(payload,chunk):
             return True
     for m in messages:
         if isinstance(m,dict) and m.get("role")=="user" and str(m.get("content","")).startswith("TETHYS_CONTROL_FIXTURE:"):
-            expected=str(m["content"]).split(":",1)[1]
-            answer="Control fixture accepted." if payload.get("reasoning_effort")==expected else "Control fixture mismatch."
+            _,mode,task=str(m["content"]).split(":",2)
+            cap,total={"none":(None,40960),"low":(800,41760),"medium":(2048,43008),"high":(40960,81920)}[mode]
+            hints=[(i,x) for i,x in enumerate(messages) if isinstance(x,dict)
+                   and "[Tethys turn guidance v1]" in str(x.get("content"))]
+            ok=(payload.get("reasoning_effort")==("none" if mode=="none" else "medium")
+                and payload.get("enable_thinking") is (mode!="none")
+                and payload.get("thinking_budget")==cap and payload.get("max_tokens")==total
+                and "tethys_reasoning_profile" not in payload and "tethys_task_profile" not in payload)
+            expect_hint=mode!="none" or task!="standard"
+            ok=ok and len(hints)==int(expect_hint)
+            if expect_hint and len(hints)==1:
+                i,hint=hints[0]
+                content=str(hint.get("content"))
+                ok=(ok and hint.get("role")=="developer" and i==messages.index(m)+1
+                    and (("Reasoning mode: "+mode+".") in content)==(mode!="none")
+                    and (("Task mode: "+task+".") in content)==(task!="standard"))
+            answer="Control fixture accepted." if ok else "Control fixture mismatch."
             chunk(choices=[{"index":0,"delta":{"content":answer},"finish_reason":None}])
             chunk(choices=[{"index":0,"delta":{},"finish_reason":"stop"}])
             return True

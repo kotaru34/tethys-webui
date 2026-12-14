@@ -98,6 +98,8 @@ def normalize_browser_payload(body):
     controls=params.get("model_controls") or {}
     if not isinstance(controls,dict) or any(k!=model_id() for k in controls):
         raise ValueError("Invalid model controls")
+    if any(key in body for key in ("tethys_reasoning_profile", "tethys_task_profile")):
+        raise ValueError("Profiles must be selected through model controls")
     # OWUI's own model-control validator resolves option names into trusted params.
     body["params"]={"model_controls":controls,"function_calling":"native"}
     features=body.get("features") or {}

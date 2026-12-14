@@ -43,10 +43,14 @@ def controls(ids,admin,user,second):
            "params":{**controls,"function_calling":"native"},"access_grants":[
                {"principal_type":"user","principal_id":ids[k],"permission":"read"} for k in ("user","second")]}
     call("/api/v1/models/model/update",admin,model)
-    for mode,value in (("instant","none"),("fast","low"),("medium","medium"),("xhigh","xhigh")):
-        complete_browser(BASE,call,user,MODEL,prompt="TETHYS_CONTROL_FIXTURE:"+value,answer="Control fixture accepted.",
-                         extra={"params":{"model_controls":{MODEL:{"thinking":mode}}}})
-    print("PASS four provider control payloads")
+    cases=(("instant","none","standard"),("fast","low","code"),("medium","medium","text"),
+           ("xhigh","high","research"),("medium","medium","critical"),("medium","medium","diagnostics"))
+    for mode,value,task in cases:
+        complete_browser(BASE,call,user,MODEL,prompt="TETHYS_CONTROL_FIXTURE:"+value+":"+task,answer="Control fixture accepted.",
+                         extra={"params":{"model_controls":{MODEL:{"thinking":mode,"task_mode":task}}}})
+    complete_browser(BASE,call,admin,MODEL,prompt="TETHYS_CONTROL_FIXTURE:low:text",answer="Control fixture accepted.",
+                     admin=True,extra={"params":{"model_controls":{MODEL:{"thinking":"fast","task_mode":"text"}}}})
+    print("PASS provider reasoning budgets and developer guidance for admin/community")
 
 def main():
     ids=json.loads(sys.argv[1]);ids["second"]=sys.argv[2]
