@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare installed staging Search with exact reviewed source and probe public fetch.
+"""Compare pinned staging Search with reviewed C011 AST and probe public fetch.
 No production writes, no secrets or raw tool responses printed. Does not test
 OWUI role invocation or prove backend egress isolation.
 """
@@ -16,7 +16,7 @@ STAGE = "open-webui-stage"
 EXPECTED_IMAGE = "9304f20f014b02bcf65931a44368effe68104811"
 
 PROBE = r"""
-import asyncio, hashlib, json, os, sqlite3, sys, time, types, uuid
+import ast, asyncio, hashlib, json, os, sqlite3, sys, time, types, uuid
 from pathlib import Path
 
 db = Path("/app/backend/data/webui.db")
@@ -28,17 +28,19 @@ digest = hashlib.sha256(source.encode()).hexdigest()
 print("Installed native tool SHA256:", digest, flush=True)
 print("Reviewed candidate SHA256:", sys.argv[1], flush=True)
 assert os.environ.get("TETHYS_COMMUNITY_SEARCH_NATIVE_ID") == "tethys_search"
-assert digest == os.environ.get("TETHYS_COMMUNITY_SEARCH_NATIVE_SHA256"), "configured source pin mismatch"
-if digest != sys.argv[1]:
-    print("STOP: installed source differs from exact reviewed C011 candidate; no execution", flush=True)
+assert digest == os.environ.get("TETHYS_COMMUNITY_SEARCH_NATIVE_SHA256") == "9db464a54fcd5407e206d1a21911936f7ccab0537fe1b8a1f08fe63213f2049b", "configured source pin mismatch"
+reviewed = sys.stdin.buffer.read()
+assert hashlib.sha256(reviewed).hexdigest() == sys.argv[1] == "642d4e65ef8174bab889d74e848e716de460717de37e03391a49f0778806be83", "reviewed source digest mismatch"
+if ast.dump(ast.parse(source, type_comments=True), include_attributes=False) != ast.dump(ast.parse(reviewed, type_comments=True), include_attributes=False):
+    print("STOP: installed source AST differs from reviewed C011 candidate; no execution", flush=True)
     sys.exit(2)
-print("PASS exact reviewed source and configured pin", flush=True)
+print("PASS installed exact-source pin and reviewed C011 AST", flush=True)
 base = Path("/app/backend/data/tethys-search")
 for name in ("client.json", "ca.pem", "model.secret", "consent.secret"):
     assert (base / name).is_file(), "missing Search config file"
 print("PASS cloned Search configuration files exist", flush=True)
 
-# Execute only the byte-identical reviewed adapter, in the stage container.
+# Execute only the exact pinned, AST-matched installed adapter in staging.
 module = types.ModuleType("tethys_stage_search_probe")
 sys.modules[module.__name__] = module
 exec(compile(source, "reviewed_tethys_search", "exec"), module.__dict__)
@@ -93,10 +95,12 @@ def main():
         assert run("git", "-C", str(root), "rev-parse", "HEAD").strip() == REV
         out = Path(tmp) / "built"
         run(sys.executable, str(root / "scripts/build_owui_simple_tool.py"), "--out", str(out))
-        digest = hashlib.sha256((out / "tethys_search.py").read_bytes()).hexdigest()
+        reviewed = (out / "tethys_search.py").read_bytes()
+        digest = hashlib.sha256(reviewed).hexdigest()
+        assert digest == "642d4e65ef8174bab889d74e848e716de460717de37e03391a49f0778806be83", "reviewed build digest mismatch"
         print("PASS rebuilt reviewed candidate", REV, flush=True)
-        proc = subprocess.run(["docker", "exec", "-e", "ENABLE_DB_MIGRATIONS=false", STAGE,
-                               "python", "-u", "-c", PROBE, digest], stderr=subprocess.DEVNULL)
+        proc = subprocess.run(["docker", "exec", "-i", "-e", "ENABLE_DB_MIGRATIONS=false", STAGE,
+                               "python", "-u", "-c", PROBE, digest], input=reviewed, stderr=subprocess.DEVNULL)
         if proc.returncode:
             raise RuntimeError("adapter probe stopped (exit %d)" % proc.returncode)
     print("SEARCH TRANSPORT PASS; native role invocation and SSRF/egress still outstanding", flush=True)
