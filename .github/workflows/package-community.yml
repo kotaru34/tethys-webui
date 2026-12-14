@@ -1,0 +1,53 @@
+name: Package verified Community candidate
+on:
+  push:
+    branches: [release/community-70ef953]
+    paths: ['.github/workflows/package-community.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      TETHYS_BUILDER: buildkit
+      SOURCE_REVISION: 70ef953511a465f9cb2f13cd5c7caa8bc1c5c98e
+      IMAGE: tethys-webui:community-70ef953
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 70ef953511a465f9cb2f13cd5c7caa8bc1c5c98e
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build exact accepted source
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_REVISION"
+          bash scripts/build-preview.sh "$RUNNER_TEMP/combined-build" "$IMAGE"
+          test "$(docker image inspect "$IMAGE" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')" = "$SOURCE_REVISION"
+          test "$(docker image inspect "$IMAGE" --format '{{ index .Config.Labels "org.tethys.analytics.revision" }}')" = "$(cat analytics.lock)"
+          test "$(docker run --rm --entrypoint sh "$IMAGE" -c 'printf %s "$WEBUI_BUILD_HASH"')" = "$SOURCE_REVISION"
+      - name: Install acceptance clients
+        run: |
+          python -m pip install 'python-socketio[client]>=5.12,<6' 'mcp==1.26.0' 'playwright==1.51.0'
+          python -m playwright install --with-deps chromium
+      - name: Full disposable acceptance of the exact image
+        run: bash scripts/community-acceptance.sh "$RUNNER_TEMP/combined-build" "$IMAGE"
+      - name: Package accepted image
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/package"
+          cd "$RUNNER_TEMP/package"
+          docker save "$IMAGE" | gzip -1 > image.tar.gz
+          sha256sum image.tar.gz > SHA256SUMS
+          docker image inspect "$IMAGE" --format '{{.Id}}' > IMAGE_ID
+          printf '%s\n' "$SOURCE_REVISION" > SOURCE_REVISION
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tethys-community-70ef953-amd64
+          path: ${{ runner.temp }}/package/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
