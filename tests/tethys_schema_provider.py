@@ -4,11 +4,12 @@ import json
 PREFIX = "TETHYS_SCHEMA_FIXTURE:"
 ANSWER = "Tethys schema fixture accepted."
 previous = {}
+completed = {}
 
 
 def handle(payload, chunk):
     messages = payload.get("messages", [])
-    marker = next((m.get("content") for m in messages if m.get("role") == "user"
+    marker = next((m.get("content") for m in reversed(messages) if m.get("role") == "user"
                    and isinstance(m.get("content"), str)
                    and m["content"].startswith(PREFIX)), None)
     if not marker:
@@ -48,7 +49,13 @@ def handle(payload, chunk):
         guidance = [(i, m) for i, m in enumerate(messages)
                     if m.get("role") == "developer" and "[Model control guidance v1]" in str(m.get("content"))]
         assert len(guidance) == 1, "developer event duplicated or lost"
-        assert guidance[0][0] == next(i for i, m in enumerate(messages) if m.get("content") == marker) + 1
+        first_marker = marker.replace(":followup:", ":normal:") if mode == "followup" else marker
+        assert guidance[0][0] == next(i for i, m in enumerate(messages) if m.get("content") == first_marker) + 1
+        if mode == "followup":
+            prior_messages, prior_tools = completed.pop(first_marker)
+            assert messages[:len(prior_messages)] == prior_messages, "previous completed tool turn prefix changed"
+            assert tools == prior_tools, "provider tools changed across turns"
+            return reply(ANSWER)
         assert all("_tethys_control_anchor_v1" not in m for m in messages)
         if marker in previous:
             prior_messages, prior_tools = previous[marker]
@@ -96,6 +103,7 @@ def handle(payload, chunk):
                 {"tool_name": "get_current_timestamp", "params": "{}"}
             ]})
         assert "current_timestamp" in result("execute-1"), "timestamp tool did not execute"
+        completed[marker] = (messages, tools)
         return reply(ANSWER)
     except (AssertionError, KeyError, ValueError, TypeError) as error:
         return reply("Tethys schema fixture failed: " + str(error))

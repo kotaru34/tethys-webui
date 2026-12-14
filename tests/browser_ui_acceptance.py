@@ -1,8 +1,20 @@
 """Actual Chromium fixture; no screenshots or production credentials."""
 from playwright.sync_api import sync_playwright,expect
 from tool_roundtrip_provider import MARKER,CALL_ID,ANSWER
+from saved_chat_acceptance import call, login
 
 def main():
+    admin = login("admin@example.test")
+    original = call("/api/config", admin).get("ui", {}).get("visibility") or {}
+    route = "/api/v1/configs/interface/visibility"
+    call(route, admin, {"visibility": {**original, "chat.single_model_selector": False}})
+    try:
+        exercise_browser()
+    finally:
+        call(route, admin, {"visibility": original})
+
+
+def exercise_browser():
     with sync_playwright() as p:
         browser=p.chromium.launch(headless=True)
         context=browser.new_context(locale="en-US",viewport={"width":1280,"height":900})
@@ -21,6 +33,7 @@ def main():
         expect(controls).to_be_visible(timeout=60000)
         pinned=page.locator('[data-model-control="thinking"]')
         expect(pinned).to_be_visible(timeout=60000)
+        expect(page.locator("[data-composer-model-selector]")).to_be_hidden()
         pinned.click()
         slider=page.get_by_role("slider",name="Thinking")
         expect(slider).to_be_visible()

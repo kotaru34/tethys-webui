@@ -32,7 +32,12 @@ def main():
     try:
         configured = call(PATH, admin, {**original, **settings})
         assert all(configured[k] == v for k, v in settings.items()), "settings round-trip failed"
-        check("normal")
+        nonce = str(uuid.uuid4())
+        first = complete_browser(BASE, call, admin, "tethys-ci-model", admin=True,
+                                 prompt="TETHYS_SCHEMA_FIXTURE:normal:" + nonce, answer=ANSWER)
+        complete_browser(BASE, call, admin, "tethys-ci-model", admin=True,
+                         prompt="TETHYS_SCHEMA_FIXTURE:followup:" + nonce, answer=ANSWER,
+                         chat_id=first["chat_id"], parent_id=first["message_id"])
         check("unknown")
         call(PATH, admin, {**configured, "TOOL_SEARCH_LIST_TOOLS": False,
                           "TOOL_SEARCH_TETHYS_INCLUDE_DESCRIPTIONS": False})

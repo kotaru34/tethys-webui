@@ -93,7 +93,7 @@
     ],
     [
       "<div class=\"flex min-w-0 max-w-[10rem] items-center sm:max-w-[13rem]\">",
-      "<div class=\"flex min-w-0 max-w-[10rem] items-center sm:max-w-[13rem]\" class:hidden={hideSingleModelSelector} data-composer-model-selector>",
+      "<div class={hideSingleModelSelector ? 'hidden' : 'flex min-w-0 max-w-[10rem] items-center sm:max-w-[13rem]'} data-composer-model-selector>",
       1
     ]
   ],
