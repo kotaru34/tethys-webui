@@ -10,6 +10,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+import termios
 from urllib.error import HTTPError
 from urllib.parse import quote
 from urllib.request import Request, build_opener, ProxyHandler
@@ -59,7 +60,12 @@ def prepare_browser():
             if subprocess.call(["docker","pull",base]):continue
         tag="tethys-stage-browser:pw-"+version
         dockerfile="FROM "+base+"\nRUN python -m pip install --disable-pip-version-check --no-cache-dir playwright=="+version+"\n"
-        if subprocess.run(["docker","build","-t",tag,"-"],input=dockerfile,text=True).returncode:continue
+        cached=subprocess.run(["docker","image","inspect",tag],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0
+        if not cached:
+            if subprocess.run(["docker","build","-t",tag,"-"],input=dockerfile,text=True).returncode:continue
+        else:
+            print("PASS reusing existing browser test image",flush=True)
+        if subprocess.call(["docker","run","--rm","--network","none",tag,"python","-c","import importlib.metadata as m; assert m.version('playwright')=="+repr(version)]):continue
         if subprocess.call(["docker","run","--rm","--network","none","--shm-size=512m","--memory=2g","--cpus=2","--cap-drop=ALL","--security-opt=no-new-privileges",tag,"python","-c","from playwright.sync_api import sync_playwright; p=sync_playwright().start(); b=p.chromium.launch(headless=True); b.close(); p.stop()"]):continue
         print("PASS browser dependency and offline Chromium launch",version,flush=True)
         return tag
@@ -152,7 +158,28 @@ def browser_test(email,password,token,created):
 
 def inside():
     check(call("/health").get("status") is True,"unhealthy staging")
-    a=call("/api/v1/auths/signin",body={"email":input("Staging admin email: ").strip(),"password":getpass.getpass("Staging admin password: ")})
+    for attempt in range(3):
+        if sys.stdin.isatty():
+            termios.tcflush(sys.stdin.fileno(),termios.TCIFLUSH)
+        email=input("Staging admin email: ").strip()
+        if not email or "@" not in email or any(ord(c)<32 or ord(c)==127 for c in email):
+            print("Invalid email input; enter it again without terminal control characters.",flush=True)
+            continue
+        password=getpass.getpass("Staging admin password: ")
+        if not password or any(ord(c)<32 or ord(c)==127 for c in password):
+            print("Invalid password input (empty or terminal control characters); enter it again.",flush=True)
+            continue
+        try:
+            a=call("/api/v1/auths/signin",body={"email":email,"password":password})
+        except RuntimeError as exc:
+            if str(exc) not in ("POST /api/v1/auths/signin: HTTP 400, expected 200","POST /api/v1/auths/signin: HTTP 401, expected 200"):raise
+            print("Staging rejected the login; re-enter the existing admin credentials.",flush=True)
+            continue
+        finally:
+            del password
+        break
+    else:raise RuntimeError("staging admin login incomplete; no fixture created")
+    print("PASS staging admin authentication",flush=True)
     check(a.get("role")=="admin","admin required")
     admin=a["token"]
     model=call("/api/v1/models/model?id="+quote(MODEL,safe=""),admin)
