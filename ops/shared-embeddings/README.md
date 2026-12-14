@@ -31,3 +31,7 @@ Live acceptance must demonstrate native retrieval before/after, one cached
 ORT session, CUDA provider (and GPU utilization), vector equality within
 floating point tolerance, bounded long input and mixed concurrency.
 This first code slice is tested with a fake worker, not a live CUDA device.
+
+The exact `host.docker.internal:<listener port>` HTTP Host is also accepted
+for a restricted SSH local forward bound to the Docker bridge. The listener
+remains loopback-only; authentication and Origin rejection are unchanged.

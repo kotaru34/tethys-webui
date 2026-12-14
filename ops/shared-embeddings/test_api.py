@@ -67,6 +67,16 @@ class HTTPTests(unittest.TestCase):
         self.call("/healthz",headers={"Host":"bad.example"},status=403)
         self.assertEqual(self.worker.calls,[])
 
+    def test_docker_host_alias_requires_auth_and_exact_port(self):
+        host = "host.docker.internal:" + str(self.server.server_address[1])
+        self.call(body={"model": MODEL, "input": "a"}, headers={"Host": host})
+        self.call(body={"model": MODEL, "input": "a"}, headers={"Host": host},
+                  token=None, status=401)
+        self.call("/healthz", headers={"Host": host, "Origin": "http://bad.example"}, status=403)
+        self.call("/healthz", headers={"Host": "host.docker.internal:1"}, status=403)
+        self.call("/healthz", headers={"Host": "host.docker.internal.evil.example"}, status=403)
+        self.assertEqual(self.worker.calls, [["a"]])
+
     def test_bounds_and_format(self):
         for body,status in [
             ({"model":"other","input":"a"},404),

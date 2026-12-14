@@ -195,7 +195,12 @@ class Handler(BaseHTTPRequestHandler):
             raise Rejected(403, "Browser origins are not accepted")
         host = self.headers.get_all("Host") or []
         port = self.server.server_address[1]
-        if len(host) != 1 or host[0] not in ("127.0.0.1", "localhost", f"127.0.0.1:{port}", f"localhost:{port}"):
+        # A local SSH forward on the Docker bridge preserves the HTTP Host.
+        # Only the exact Docker host alias and this listener's port are allowed;
+        # the listener remains loopback-only, and auth/Origin checks still apply.
+        allowed_hosts = ("127.0.0.1", "localhost", f"127.0.0.1:{port}",
+                         f"localhost:{port}", f"host.docker.internal:{port}")
+        if len(host) != 1 or host[0] not in allowed_hosts:
             raise Rejected(403, "Invalid host")
         auth = self.headers.get_all("Authorization") or []
         if len(auth) != 1 or not hmac.compare_digest(
