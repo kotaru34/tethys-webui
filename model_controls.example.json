@@ -3,30 +3,73 @@
     "thinking": {
       "display": "slider",
       "label": "Thinking",
-      "default": "fast",
+      "default": "medium",
       "options": {
         "instant": {
-          "label": "Instant",
+          "label": "None",
           "params": {
-            "reasoning_effort": "none"
+            "tethys_reasoning_profile": "none"
           }
         },
         "fast": {
-          "label": "Fast",
+          "label": "Low",
           "params": {
-            "reasoning_effort": "low"
+            "tethys_reasoning_profile": "low"
           }
         },
         "medium": {
           "label": "Medium",
           "params": {
-            "reasoning_effort": "medium"
+            "tethys_reasoning_profile": "medium"
           }
         },
         "xhigh": {
-          "label": "XHigh",
+          "label": "High",
           "params": {
-            "reasoning_effort": "xhigh"
+            "tethys_reasoning_profile": "high"
+          }
+        }
+      }
+    },
+    "task_mode": {
+      "display": "menu",
+      "label": "Task mode (experimental)",
+      "default": "standard",
+      "options": {
+        "standard": {
+          "label": "Standard",
+          "params": {
+            "tethys_task_profile": "standard"
+          }
+        },
+        "code": {
+          "label": "Code",
+          "params": {
+            "tethys_task_profile": "code"
+          }
+        },
+        "text": {
+          "label": "Text",
+          "params": {
+            "tethys_task_profile": "text"
+          }
+        },
+        "research": {
+          "label": "Research",
+          "params": {
+            "tethys_task_profile": "research"
+          }
+        },
+        "critical": {
+          "label": "Critical",
+          "params": {
+            "tethys_task_profile": "critical"
+          }
+        },
+        "diagnostics": {
+          "label": "Diagnostics",
+          "params": {
+            "tethys_task_profile": "diagnostics"
           }
         }
       }
