@@ -5,6 +5,16 @@ MARKER="TETHYS_FIXTURE_PRIVATE_REASON"
 CALL_ID="TETHYS_FIXTURE_PRIVATE_CALL_ID"
 ANSWER="Tethys fixture tool round-trip complete."
 
+def fixture_results(messages,call_id):
+    """Match only the response to our own call, never hidden memory/manifests."""
+    return [str(m.get("content")) for m in messages if isinstance(m,dict)
+            and m.get("role")=="tool" and m.get("tool_call_id")==call_id]
+
+def fixture_called(messages,call_id):
+    return any(c.get("id")==call_id for m in messages if isinstance(m,dict)
+               and m.get("role")=="assistant" for c in (m.get("tool_calls") or [])
+               if isinstance(c,dict))
+
 def handle_tool_fixture(payload,chunk):
     messages=payload.get("messages") or []
     if any(m.get("role")=="user" and "TETHYS_INHERITED_SCOPE_FIXTURE" in str(m.get("content")) for m in messages if isinstance(m,dict)):
@@ -27,8 +37,8 @@ def handle_tool_fixture(payload,chunk):
         names={x.get("function",{}).get("name") for x in payload.get("tools",[]) if isinstance(x,dict)}
         if any("private-fixture" in n or "private_fixture" in n for n in names if isinstance(n,str)):
             answer="Private connector exposed"
-        elif any(m.get("role")=="tool" for m in messages if isinstance(m,dict)):
-            answer="MCP fixture completed." if any(m.get("role")=="tool" and "TETHYS_PUBLIC_MCP_RESULT" in str(m.get("content")) for m in messages if isinstance(m,dict)) else "MCP result missing"
+        elif fixture_called(messages,"mcp-fixture-call") or fixture_results(messages,"mcp-fixture-call"):
+            answer="MCP fixture completed." if any("TETHYS_PUBLIC_MCP_RESULT" in result for result in fixture_results(messages,"mcp-fixture-call")) else "MCP result missing"
         elif "public-fixture_lookup" in names:
             chunk(choices=[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"mcp-fixture-call","type":"function","function":{"name":"public-fixture_lookup","arguments":'{"query":"fixture"}'}}]},"finish_reason":None}])
             chunk(choices=[{"index":0,"delta":{},"finish_reason":"tool_calls"}])
@@ -43,8 +53,8 @@ def handle_tool_fixture(payload,chunk):
             names={x.get("function",{}).get("name") for x in payload.get("tools",[]) if isinstance(x,dict)}
             if expected=="denied" and "unsafe_fixture" in names:
                 answer="Unsafe tool exposed"
-            elif any(x.get("role")=="tool" for x in messages if isinstance(x,dict)):
-                result=" ".join(str(x.get("content")) for x in messages if x.get("role")=="tool")
+            elif fixture_called(messages,"native-search-fixture-call") or fixture_results(messages,"native-search-fixture-call"):
+                result=" ".join(fixture_results(messages,"native-search-fixture-call"))
                 ok=("profile_not_allowed" in result and "TETHYS_NATIVE_EXECUTED_" not in result) if expected=="denied" else ("TETHYS_NATIVE_EXECUTED_"+profile in result)
                 answer="Native search fixture accepted." if ok else "Native search fixture mismatch."
             elif "search_web" in names:
@@ -64,8 +74,8 @@ def handle_tool_fixture(payload,chunk):
             return True
     if not any(m.get("role")=="user" and PROMPT in str(m.get("content")) for m in messages if isinstance(m,dict)):
         return False
-    if any(m.get("role")=="tool" for m in messages if isinstance(m,dict)):
-        actual=any(m.get("role")=="tool" and "current_timestamp" in str(m.get("content")) for m in messages if isinstance(m,dict))
+    if fixture_called(messages,CALL_ID) or fixture_results(messages,CALL_ID):
+        actual=any("current_timestamp" in result for result in fixture_results(messages,CALL_ID))
         chunk(choices=[{"index":0,"delta":{"content":ANSWER if actual else "Fixture tool result missing."},"finish_reason":None}])
         chunk(choices=[{"index":0,"delta":{},"finish_reason":"stop"}])
         return True

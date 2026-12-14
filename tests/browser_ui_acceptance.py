@@ -50,7 +50,11 @@ def main():
             with page.expect_response(lambda r:r.request.method=="POST" and r.url.endswith("/api/chat/completions"),timeout=30000) as response:
                 page.get_by_role("button",name="Send message",exact=True).click()
             assert response.value.ok,("native tool HTTP",response.value.status)
-            expect(page.get_by_text(ANSWER,exact=True)).to_be_visible(timeout=90000)
+            final=page.get_by_text(ANSWER,exact=True)
+            failure=page.get_by_text("Fixture tool result missing.",exact=True).or_(
+                page.get_by_text("Fixture native tool unavailable.",exact=True))
+            expect(final.or_(failure)).to_be_visible(timeout=90000)
+            expect(final).to_be_visible(timeout=1000)
         except Exception:
             print("native fixture visible text:",page.locator("body").inner_text()[-2500:])
             print("native fixture websocket frames:",len(frames))
