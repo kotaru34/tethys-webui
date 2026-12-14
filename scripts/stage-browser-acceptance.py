@@ -87,7 +87,7 @@ def host():
                       tag,"python","-u","/probe.py","--inside"])
     sys.exit(p.returncode)
 
-def browser_test(email,password,token,created):
+def browser_test(email,password,token,created,control):
     from playwright.sync_api import sync_playwright,expect
     marker="TETHYS_UI_"+secrets.token_hex(5).upper()
     with sync_playwright() as p:
@@ -126,21 +126,31 @@ def browser_test(email,password,token,created):
             expect(controls).to_be_visible(timeout=60000)
             step="open Model controls"
             controls.click()
-            slider=page.get_by_role("slider",name="Thinking")
-            step="Thinking slider visibility"
+            step="approved model slider visibility"
+            slider=page.get_by_role("slider")
+            expect(slider).to_have_count(1)
             expect(slider).to_be_visible()
-            step="Thinking slider range"
-            expect(slider).to_have_attribute("max","3")
+            step="advanced Chat Controls denied"
+            expect(page.get_by_role("button",name="Controls",exact=True)).to_have_count(0)
+            print("PASS advanced Chat Controls absent for ordinary user",flush=True)
+            step="approved model slider range"
+            options=list(control["options"].values())
+            expect(slider).to_have_attribute("min","0")
+            expect(slider).to_have_attribute("max",str(len(options)-1))
+            expect(slider).to_have_attribute("step","1")
             slider.focus()
-            step="Thinking slider XHigh selection"
+            step="approved model slider last option"
             slider.press("End")
-            expect(slider).to_have_attribute("aria-valuetext","XHigh")
+            expect(slider).to_have_value(str(len(options)-1))
+            expect(slider).to_have_attribute("aria-valuetext",options[-1]["label"])
             expect(slider).to_be_enabled(timeout=15000)
-            step="Thinking slider Home selection"
+            step="approved model slider first option"
             slider.press("Home")
+            expect(slider).to_have_value("0")
+            expect(slider).to_have_attribute("aria-valuetext",options[0]["label"])
             expect(slider).to_be_enabled(timeout=15000)
             page.keyboard.press("Escape")
-            print("PASS actual Chromium login and four-position Thinking slider",flush=True)
+            print("PASS actual Chromium login and configured model slider endpoints",flush=True)
             step="chat composer visibility"
             editor=page.locator('[contenteditable="true"][role="textbox"]').first
             expect(editor).to_be_visible(timeout=60000)
@@ -247,14 +257,19 @@ def inside():
         check([m["id"] for m in visible]==[MODEL],"wrong user model visibility")
         controls=(visible[0].get("info") or {}).get("params") or {}
         schema=controls.get("model_controls") or {}
-        thinking=schema.get("thinking") or {}
         admin_schema=(model.get("params") or {}).get("model_controls") or {}
+        check(len(schema)==1 and schema==admin_schema,"expected exactly the administrator-configured model control")
+        key,control=next(iter(schema.items()))
+        options=control.get("options") or {}
+        check(control.get("display")=="slider" and len(options)>=2,"configured control is not a multi-option slider")
+        session=call("/api/v1/auths/",token)
+        permissions=(session.get("permissions") or {}).get("chat") or {}
+        check(permissions.get("controls") is False,"ordinary user advanced chat controls permission must be false")
         print("MODEL CONTROL DIAGNOSTICS",json.dumps({"admin_control_count":len(admin_schema),
-            "user_control_count":len(schema),"thinking_present":bool(thinking),
-            "thinking_slider":thinking.get("display")=="slider",
-            "thinking_option_count":len(thinking.get("options") or {})}),flush=True)
-        print("PASS fixture model visibility",flush=True)
-        browser_test(email,password,token,created)
+            "user_control_count":len(schema),"slider_option_count":len(options),
+            "admin_schema_matches":True,"advanced_chat_controls_allowed":False}),flush=True)
+        print("PASS fixture model visibility and effective Chat Controls denial",flush=True)
+        browser_test(email,password,token,created,control)
     finally:
         errors=[]
         if token:
