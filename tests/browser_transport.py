@@ -2,6 +2,17 @@
 import json,threading,uuid,time
 import socketio
 
+def connect_authenticated(client,base,call,token):
+    """Wait for the same authenticated user-join ACK as the native UI."""
+    identity=call("/api/v1/auths/",token)["id"]
+    client.connect(base,auth={"token":token},transports=["websocket"],socketio_path="ws/socket.io",wait_timeout=20)
+    try:
+        ack=client.call("user-join",{"auth":{"token":token}},timeout=20)
+        assert isinstance(ack,dict) and ack.get("id")==identity,"Socket authentication not acknowledged"
+    except BaseException:
+        client.disconnect()
+        raise
+
 def complete_browser(base,call,token,model,*,prompt="synthetic fixture only",answer="fixture answer",admin=False,extra=None):
     client=socketio.Client(reconnection=False,request_timeout=15)
     received=[]
@@ -15,7 +26,7 @@ def complete_browser(base,call,token,model,*,prompt="synthetic fixture only",ans
         item=packet.get("data") or {}
         if item.get("type")=="chat:message:error" or (item.get("type")=="chat:completion" and (item.get("data") or {}).get("done") is True):
             done.set()
-    client.connect(base,auth={"token":token},transports=["websocket"],socketio_path="ws/socket.io",wait_timeout=20)
+    connect_authenticated(client,base,call,token)
     try:
         body={"model":model,"stream":True,"session_id":client.get_sid("/"),"parent_id":None,"id":mid,
               "messages":[{"role":"user","content":prompt}],
