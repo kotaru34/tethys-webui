@@ -2,6 +2,7 @@
 """Stage-only live native Search chat acceptance. Host guard; in-container client.
 Uses real NInfer. Never prints tokens, reasoning, prompt internals or tool results.
 """
+import asyncio
 import getpass
 import json
 import os
@@ -10,7 +11,6 @@ import secrets
 import sqlite3
 import subprocess
 import sys
-import threading
 import time
 from urllib.error import HTTPError
 from urllib.parse import quote
@@ -106,43 +106,47 @@ def prove(output,profile):
     return False
 
 
-def chat_run(token,uid,profile,private_id,created):
+async def chat_run(token,uid,profile,private_id,created):
     import socketio
-    client=socketio.Client(reconnection=False,request_timeout=20)
+    client=socketio.AsyncClient(reconnection=False,request_timeout=20)
     mid,umid=str(uuid.uuid4()),str(uuid.uuid4())
-    done=threading.Event()
+    done=asyncio.Event()
     packets=[]
     @client.on("events")
-    def event(packet):
+    async def event(packet):
         if not isinstance(packet,dict) or packet.get("message_id")!=mid:return
         packets.append(packet)
         item=packet.get("data") or {}
         if item.get("type")=="chat:message:error" or (item.get("type")=="chat:completion" and (item.get("data") or {}).get("done") is True):done.set()
-    client.connect(BASE,auth={"token":token},transports=["websocket"],socketio_path="ws/socket.io",wait_timeout=20)
+    await client.connect(BASE,auth={"token":token},transports=["websocket"],socketio_path="ws/socket.io",wait_timeout=20)
     try:
-        ack=client.call("user-join",{"auth":{"token":token}},timeout=20)
+        ack=await client.call("user-join",{"auth":{"token":token}},timeout=20)
         check(isinstance(ack,dict) and ack.get("id")==uid,"socket authentication not acknowledged")
         prompt=f"Use Tethys Search read_webpage to fetch https://example.com/ with profile {profile}. Actually call the tool once with this exact URL and profile, then briefly report the page title. Do not switch profile or use another tool."
         body={"model":MODEL,"stream":True,"session_id":client.get_sid("/"),"parent_id":None,"id":mid,
               "messages":[{"role":"user","content":prompt}],
               "user_message":{"role":"user","id":umid,"content":prompt,"parentId":None,"childrenIds":[mid],"timestamp":int(time.time())}}
         if private_id:
-            call("/api/chat/completions",token,{**body,"tool_ids":[private_id]},expected=403)
+            await asyncio.to_thread(call,"/api/chat/completions",token,{**body,"tool_ids":[private_id]},expected=403)
             print("PASS actual private tool selection rejected",flush=True)
         started=time.monotonic()
-        res=call("/api/chat/completions",token,body)
+        res=await asyncio.to_thread(call,"/api/chat/completions",token,body)
         chat=res.get("chat_id")
         if chat:created.append(chat)
         check(chat and res.get("run_ids"),"chat run not started")
-        check(done.wait(300),"no final browser transport event within 300s")
+        try:
+            await asyncio.wait_for(done.wait(),timeout=300)
+        except asyncio.TimeoutError:
+            raise RuntimeError("no final browser transport event within 300s") from None
         deadline=time.monotonic()+30
         while time.monotonic()<deadline:
-            if not call("/api/v1/chats/"+chat+"/runs",token).get("run_ids"):break
-            time.sleep(.25)
+            runs=await asyncio.to_thread(call,"/api/v1/chats/"+chat+"/runs",token)
+            if not runs.get("run_ids"):break
+            await asyncio.sleep(.25)
         else:raise RuntimeError("chat run still active")
         output=canonical(chat,mid,uid)
         check(prove(output,profile),"no correlated successful native fetch in canonical output for "+profile)
-        saved=call("/api/v1/chats/"+chat,token)
+        saved=await asyncio.to_thread(call,"/api/v1/chats/"+chat,token)
         public=saved.get("chat",{}).get("history",{}).get("messages",{}).get(mid,{})
         check(public.get("content") and public.get("done") is not False,"public answer missing")
         hidden={"function_call","function_call_output","reasoning"}
@@ -150,7 +154,7 @@ def chat_run(token,uid,profile,private_id,created):
         check(not any((p.get("data") or {}).get("type")=="response:completion" for p in packets),"privileged stream event leaked")
         print(f"PASS {profile}: real native fetch, public saved answer, run completed ({time.monotonic()-started:.1f}s)",flush=True)
     finally:
-        client.disconnect()
+        await client.disconnect()
 
 
 def inside():
@@ -186,7 +190,7 @@ def inside():
         denied=next((x for x in private_ids if x not in visible),None)
         if not denied:print("NOTICE no actual private tool ID enumerated; direct denial not tested",flush=True)
         for profile in ("standard","private","tor"):
-            chat_run(token,uid,profile,denied if profile=="standard" else None,created)
+            asyncio.run(chat_run(token,uid,profile,denied if profile=="standard" else None,created))
     finally:
         errors=[]
         if token:
