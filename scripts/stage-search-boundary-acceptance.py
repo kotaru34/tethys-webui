@@ -139,7 +139,7 @@ def file_row_exists(fid):
         return bool(db.execute("SELECT 1 FROM file WHERE id=?",(fid,)).fetchone())
 
 
-def attachment_checks(mod):
+async def attachment_checks(mod):
     # Synthetic PNG generated in memory. No real account data, no provider
     # upload, no file processing or embedding. Test the actual adapter resolver.
     from io import BytesIO
@@ -168,10 +168,10 @@ def attachment_checks(mod):
             files.append((f["id"],data,t))
         for i,u in enumerate(users):
             own,foreign=files[i],files[1-i]
-            data,mime,count=asyncio.run(owned_attachment(mod,u["id"],own[0]))
+            data,mime,count=await owned_attachment(mod,u["id"],own[0])
             check(data==own[1] and mime=="image/png" and count==1,"owned attachment not resolved")
             try:
-                asyncio.run(owned_attachment(mod,u["id"],foreign[0]))
+                await owned_attachment(mod,u["id"],foreign[0])
             except ValueError as exc:
                 check(str(exc)=="attachment_required","unexpected foreign attachment denial")
             else:
@@ -197,8 +197,14 @@ def attachment_checks(mod):
 def inside():
     check(call("/health").get("status") is True,"unhealthy staging")
     mod=load_adapter()
-    asyncio.run(url_checks(mod))
-    attachment_checks(mod)
+    failures=[]
+    for name,probe in (("URL policy",url_checks),("attachment ownership",attachment_checks)):
+        try:asyncio.run(probe(mod))
+        except Exception as exc:
+            print("GATE INCOMPLETE:",name,str(exc) if isinstance(exc,RuntimeError) else type(exc).__name__,flush=True)
+            if isinstance(exc,RuntimeError) and "unexpected content from forbidden" in str(exc):raise
+            failures.append(name)
+    check(not failures,"incomplete gates: "+", ".join(failures))
     print("ALL LIVE URL POLICY AND ATTACHMENT RESOLVER TESTS PASSED",flush=True)
     print("Network-level egress / redirect / DNS pinning and browser recovery remain separate gates",flush=True)
 
