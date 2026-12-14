@@ -13,12 +13,12 @@ def connect_authenticated(client,base,call,token):
         client.disconnect()
         raise
 
-def complete_browser(base,call,token,model,*,prompt="synthetic fixture only",answer="fixture answer",admin=False,extra=None):
+def complete_browser(base,call,token,model,*,prompt="synthetic fixture only",answer="fixture answer",admin=False,extra=None,chat_id=None,parent_id=None,user_id=None):
     client=socketio.Client(reconnection=False,request_timeout=15)
     received=[]
     done=threading.Event()
     mid=str(uuid.uuid4())
-    uid=str(uuid.uuid4())
+    uid=user_id or str(uuid.uuid4())
     @client.on("events")
     def event(packet):
         if not isinstance(packet,dict) or packet.get("message_id")!=mid:return
@@ -28,10 +28,12 @@ def complete_browser(base,call,token,model,*,prompt="synthetic fixture only",ans
             done.set()
     connect_authenticated(client,base,call,token)
     try:
-        body={"model":model,"stream":True,"session_id":client.get_sid("/"),"parent_id":None,"id":mid,
+        body={"model":model,"stream":True,"session_id":client.get_sid("/"),"parent_id":parent_id,"id":mid,
               "messages":[{"role":"user","content":prompt}],
-              "user_message":{"role":"user","id":uid,"content":prompt,"parentId":None,
+              "user_message":{"role":"user","id":uid,"content":prompt,"parentId":parent_id,
                               "childrenIds":[mid],"timestamp":int(time.time())}}
+        if chat_id:
+            body['chat_id']=chat_id
         body.update(extra or {})
         if not admin:
             for change in ({"model":"not-the-community-model"},{"tool_ids":["server:mcp:private-fixture"]},{"tools":[]}):
@@ -53,5 +55,5 @@ def complete_browser(base,call,token,model,*,prompt="synthetic fixture only",ans
                 break
             time.sleep(.2)
         else:raise AssertionError("Browser chat run did not finish")
-        return {"chat_id":res["chat_id"],"message_id":mid,"wire":wire,"saved":saved}
+        return {"chat_id":res["chat_id"],"message_id":mid,"user_id":uid,"wire":wire,"saved":saved}
     finally:client.disconnect()

@@ -1,5 +1,5 @@
 """Loopback-only MCP/vector/model-control integration; no production endpoints."""
-import json,sys,time
+import json,sys,time,uuid
 from pathlib import Path
 from saved_chat_acceptance import BASE,call,login
 from browser_transport import complete_browser
@@ -43,10 +43,27 @@ def controls(ids,admin,user,second):
            "params":{**controls,"function_calling":"native"},"access_grants":[
                {"principal_type":"user","principal_id":ids[k],"permission":"read"} for k in ("user","second")]}
     call("/api/v1/models/model/update",admin,model)
-    for mode,value in (("instant","none"),("fast","low"),("medium","medium"),("xhigh","xhigh")):
-        complete_browser(BASE,call,user,MODEL,prompt="TETHYS_CONTROL_FIXTURE:"+value,answer="Control fixture accepted.",
-                         extra={"params":{"model_controls":{MODEL:{"thinking":mode}}}})
-    print("PASS four provider control payloads")
+    cases=(("instant","none","standard"),("fast","low","code"),("medium","medium","text"),
+           ("xhigh","high","research"),("medium","medium","critical"),("medium","medium","diagnostics"))
+    for mode,value,task in cases:
+        complete_browser(BASE,call,user,MODEL,prompt="TETHYS_CONTROL_FIXTURE:"+value+":"+task,answer="Control fixture accepted.",
+                         extra={"params":{"model_controls":{MODEL:{"thinking":mode,"task_mode":task}}}})
+    # The same saved branch, not four unrelated new chats.
+    key=str(uuid.uuid4())
+    def turn(step,thinking,task,previous=None):
+        result=complete_browser(BASE,call,admin,MODEL,admin=True,
+            prompt="TETHYS_GUIDANCE_FIXTURE:"+key+":"+str(step),answer="Guidance fixture accepted.",
+            chat_id=previous["chat_id"] if previous else None,
+            parent_id=previous["message_id"] if previous else None,
+            extra={"params":{"model_controls":{MODEL:{"thinking":thinking,"task_mode":task}}}})
+        assert "[Model control guidance v1]" not in result["wire"]
+        assert "[Model control guidance v1]" not in json.dumps(result["saved"])
+        return result
+    first=turn(1,"fast","code")
+    second=turn(2,"fast","code",first)
+    third=turn(3,"xhigh","research",second)
+    branch=turn(4,"instant","standard",first)
+    print("PASS provider budgets, exact historical guidance, unchanged mode, mode switch and branch isolation")
 
 def main():
     ids=json.loads(sys.argv[1]);ids["second"]=sys.argv[2]

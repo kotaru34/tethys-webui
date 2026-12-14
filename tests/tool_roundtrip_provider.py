@@ -4,6 +4,9 @@ PROMPT="TETHYS_NATIVE_TIME_FIXTURE"
 MARKER="TETHYS_FIXTURE_PRIVATE_REASON"
 CALL_ID="TETHYS_FIXTURE_PRIVATE_CALL_ID"
 ANSWER="Tethys fixture tool round-trip complete."
+GUIDANCE_MARKER="[Model control guidance v1]"
+guidance_previous={}
+
 
 def fixture_results(messages,call_id):
     """Match only the response to our own call, never hidden memory/manifests."""
@@ -74,11 +77,61 @@ def handle_tool_fixture(payload,chunk):
             return True
     for m in messages:
         if isinstance(m,dict) and m.get("role")=="user" and str(m.get("content","")).startswith("TETHYS_CONTROL_FIXTURE:"):
-            expected=str(m["content"]).split(":",1)[1]
-            answer="Control fixture accepted." if payload.get("reasoning_effort")==expected else "Control fixture mismatch."
+            _,mode,task=str(m["content"]).split(":",2)
+            cap,total={"none":(None,40960),"low":(800,41760),"medium":(2048,43008),"high":(40960,81920)}[mode]
+            hints=[(i,x) for i,x in enumerate(messages) if isinstance(x,dict)
+                   and GUIDANCE_MARKER in str(x.get("content"))]
+            ok=(payload.get("reasoning_effort")==("none" if mode=="none" else "medium")
+                and payload.get("enable_thinking") is (mode!="none")
+                and payload.get("thinking_budget")==cap and payload.get("max_tokens")==total
+                and all("_tethys_control_anchor_v1" not in x for x in messages))
+            option={"none":"instant","low":"fast","medium":"medium","high":"xhigh"}[mode]
+            ok=ok and len(hints)==1
+            if len(hints)==1:
+                i,hint=hints[0]
+                content=str(hint.get("content"))
+                ok=(ok and hint.get("role")=="developer" and i==messages.index(m)+1
+                    and ("thinking: "+option+".") in content and ("task_mode: "+task+".") in content)
+            answer="Control fixture accepted." if ok else "Control fixture mismatch."
             chunk(choices=[{"index":0,"delta":{"content":answer},"finish_reason":None}])
             chunk(choices=[{"index":0,"delta":{},"finish_reason":"stop"}])
             return True
+    markers=[(i,m) for i,m in enumerate(messages) if m.get("role")=="user"
+             and isinstance(m.get("content"),str) and m["content"].startswith("TETHYS_GUIDANCE_FIXTURE:")]
+    if markers:
+        index,marker=markers[-1]
+        _,group,step=marker["content"].split(":")
+        step=int(step)
+        state=guidance_previous.setdefault(group,{})
+        hints=[(i,m) for i,m in enumerate(messages) if m.get("role")=="developer" and GUIDANCE_MARKER in str(m.get("content"))]
+        try:
+            assert all("_tethys_control_anchor_v1" not in m for m in messages), "internal anchor leaked"
+            assert len(hints)==(1 if step in (1,2) else 2), "wrong event count"
+            if step in (1,3,4):
+                assert hints[-1][0]==index+1, "wrong event placement"
+            if step==1:
+                assert "thinking: fast." in hints[-1][1]["content"] and "task_mode: code." in hints[-1][1]["content"]
+            else:
+                parent=state[1 if step in (2,4) else 2]
+                # Whole previous wire prefix is invariant except independent
+                # upstream system/catalog changes, which are also a failure
+                # in this fixed fixture.
+                assert messages[:len(parent)]==parent,"historical wire prefix changed"
+                assert hints[0][1] == next(m for m in parent if m.get("role")=="developer"),"old event rewritten"
+                if step==3:
+                    assert "thinking: xhigh." in hints[-1][1]["content"] and "task_mode: research." in hints[-1][1]["content"]
+                if step==4:
+                    assert "thinking: instant." in hints[-1][1]["content"] and "task_mode: standard." in hints[-1][1]["content"]
+                    assert len(markers)==2, "sibling history leaked"
+            state[step]=messages
+            answer="Guidance fixture accepted."
+        except (AssertionError, KeyError) as error:
+            answer="Guidance fixture failed: "+str(error)
+        chunk(choices=[{"index":0,"delta":{"content":answer},"finish_reason":None}])
+        chunk(choices=[{"index":0,"delta":{},"finish_reason":"stop"}])
+        if step==4:
+            guidance_previous.pop(group,None)
+        return True
     if not any(m.get("role")=="user" and PROMPT in str(m.get("content")) for m in messages if isinstance(m,dict)):
         return False
     if fixture_called(messages,CALL_ID) or fixture_results(messages,CALL_ID):

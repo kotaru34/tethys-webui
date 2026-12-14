@@ -45,6 +45,11 @@ def handle(payload, chunk):
         mode = marker.split(":")[1]
         tools = payload.get("tools") or []
         finishing = payload.get("tool_choice") == "none"
+        guidance = [(i, m) for i, m in enumerate(messages)
+                    if m.get("role") == "developer" and "[Model control guidance v1]" in str(m.get("content"))]
+        assert len(guidance) == 1, "developer event duplicated or lost"
+        assert guidance[0][0] == next(i for i, m in enumerate(messages) if m.get("content") == marker) + 1
+        assert all("_tethys_control_anchor_v1" not in m for m in messages)
         if marker in previous:
             prior_messages, prior_tools = previous[marker]
             assert messages[:len(prior_messages)] == prior_messages, "message prefix changed"

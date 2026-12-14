@@ -25,6 +25,15 @@ class AccessPolicyTests(unittest.TestCase):
             self.assertEqual(result[0]["info"]["meta"]["toolIds"],["server:mcp:public-search"])
             self.assertNotIn("system",result[0]["info"]["params"])
             self.assertIn("system",original[1]["info"]["params"])
+    def test_guidance_not_exposed_in_community_model_list(self):
+        original=[{"id":"yuki","info":{"params":{"model_controls":{"mode":{"composer":"both",
+            "options":{"a":{"label":"A","params":{},"composer_icon":"code","developer_hint":"private guidance"}}}}}}}]
+        with patch.dict(os.environ,{"TETHYS_COMMUNITY_MODEL_ID":"yuki"},clear=True):
+            option=public_model_list(original)[0]["info"]["params"]["model_controls"]["mode"]["options"]["a"]
+        self.assertNotIn("developer_hint",option)
+        self.assertEqual(option["composer_icon"],"code")
+        self.assertEqual(original[0]["info"]["params"]["model_controls"]["mode"]["options"]["a"]["developer_hint"],"private guidance")
+
     def test_invalid_connector_configuration(self):
         with patch.dict(os.environ,{"TETHYS_COMMUNITY_SEARCH_TOOL_IDS":'["server:mcp:public","local-tool"]'}):
             self.assertEqual(search_tool_ids(),[])

@@ -16,3 +16,5 @@ Server projection primitives and transaction-local write-guard tests are develop
 ## Combined development image
 
 `analytics.lock` pins the analytics source revision, including tariff/billing and About metadata. `bash scripts/build-preview.sh /path/to/new-work-dir tethys-webui:preview` builds both overlays, refuses overlapping files rather than silently replacing patches, and labels the actual WebUI and analytics revisions. This remains a development candidate, not an accepted community release. CI builds only disposable fixtures and never deploys.
+
+Combined controls: [Model control guidance, composer and release gates](docs/MODEL-CONTROL-GUIDANCE.md).
