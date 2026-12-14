@@ -43,6 +43,21 @@ def controls(ids,admin,user,second):
            "params":{**controls,"function_calling":"native"},"access_grants":[
                {"principal_type":"user","principal_id":ids[k],"permission":"read"} for k in ("user","second")]}
     call("/api/v1/models/model/update",admin,model)
+    # Check the final user-facing API, not only the administrator's saved
+    # model definition. The upstream public projection must preserve UI
+    # metadata while withholding privileged prompts and inference presets.
+    for token in (user,second):
+        visible=next(m for m in call("/api/models",token)["data"] if m["id"]==MODEL)
+        projected=visible["info"]["params"]["model_controls"]
+        for key,control in controls["model_controls"].items():
+            actual=projected[key]
+            assert actual.get("composer")==control.get("composer"), ("composer projection",key,actual)
+            assert "refresh_after_tokens" not in actual, ("private refresh configuration exposed",key)
+            for option_id,option in control["options"].items():
+                public=actual["options"][option_id]
+                expected={k:v for k,v in option.items() if k in ("label","composer_text","composer_icon")}
+                assert public==expected, ("option projection",key,option_id,public)
+    print("PASS model control UI metadata projection and private guidance isolation")
     cases=(("instant","none","standard"),("fast","low","code"),("medium","medium","text"),
            ("xhigh","high","research"),("medium","medium","critical"),("medium","medium","diagnostics"))
     for mode,value,task in cases:

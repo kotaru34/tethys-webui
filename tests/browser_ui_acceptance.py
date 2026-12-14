@@ -32,8 +32,19 @@ def exercise_browser():
         controls=page.get_by_role("button",name="Model controls",exact=True)
         expect(controls).to_be_visible(timeout=60000)
         pinned=page.locator('[data-model-control="thinking"]')
-        expect(pinned).to_be_visible(timeout=60000)
-        expect(page.locator("[data-composer-model-selector]")).to_be_hidden()
+        try:
+            expect(pinned).to_be_visible(timeout=60000)
+        except AssertionError:
+            # Print only synthetic fixture's public UI metadata and DOM; no
+            # credentials, privileged settings or real chat content.
+            fixture=next(m for m in call("/api/models",login("user@example.test"))["data"]
+                         if m["id"]=="tethys-ci-model")
+            print("composer fixture controls:",fixture.get("info",{}).get("params",{}).get("model_controls"))
+            print("composer fixture visible text:",page.locator("body").inner_text()[-2000:])
+            raise
+        selector=page.locator("[data-composer-model-selector]")
+        expect(selector).to_have_count(1)
+        expect(selector).to_be_hidden()
         pinned.click()
         slider=page.get_by_role("slider",name="Thinking")
         expect(slider).to_be_visible()
