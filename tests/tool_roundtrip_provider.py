@@ -51,14 +51,18 @@ def handle_tool_fixture(payload,chunk):
         if isinstance(m,dict) and m.get("role")=="user" and str(m.get("content","")).startswith("TETHYS_NATIVE_SEARCH_FIXTURE:"):
             _,profile,expected=str(m["content"]).split(":",2)
             names={x.get("function",{}).get("name") for x in payload.get("tools",[]) if isinstance(x,dict)}
-            if expected=="denied" and "unsafe_fixture" in names:
+            search_spec=next((x.get("function",{}) for x in payload.get("tools",[]) if x.get("function",{}).get("name")=="search_web"),{})
+            props=search_spec.get("parameters",{}).get("properties",{})
+            if expected!="admin" and "unsafe_fixture" in names:
                 answer="Unsafe tool exposed"
+            elif expected!="admin" and (set(props.get("profile",{}).get("enum",[]))!={"standard","private","tor"} or "onion" not in props.get("category",{}).get("enum",[])):
+                answer="Search profile schema mismatch"
             elif fixture_called(messages,"native-search-fixture-call") or fixture_results(messages,"native-search-fixture-call"):
                 result=" ".join(fixture_results(messages,"native-search-fixture-call"))
                 ok=("profile_not_allowed" in result and "TETHYS_NATIVE_EXECUTED_" not in result) if expected=="denied" else ("TETHYS_NATIVE_EXECUTED_"+profile in result)
                 answer="Native search fixture accepted." if ok else "Native search fixture mismatch."
             elif "search_web" in names:
-                chunk(choices=[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"native-search-fixture-call","type":"function","function":{"name":"search_web","arguments":__import__("json").dumps({"query":"fixture","profile":profile})}}]},"finish_reason":None}])
+                chunk(choices=[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"native-search-fixture-call","type":"function","function":{"name":"search_web","arguments":__import__("json").dumps({"query":"fixture","profile":profile.removesuffix("-onion"),"category":"onion" if profile.endswith("-onion") else "standard"})}}]},"finish_reason":None}])
                 chunk(choices=[{"index":0,"delta":{},"finish_reason":"tool_calls"}])
                 return True
             else:answer="Native search unavailable: "+",".join(sorted(n for n in names if isinstance(n,str)))

@@ -13,11 +13,11 @@ def main():
     stored=call("/api/v1/tools/id/"+tool_id,admin)
     assert hashlib.sha256(stored["content"].encode()).hexdigest()==hashlib.sha256(content.encode()).hexdigest(),"fixture source was rewritten"
     assert tool_id in [t["id"] for t in call("/api/v1/tools/",user)]
-    for profile,expected in (("standard","allowed"),("private","denied"),("tor","denied")):
+    for profile,expected in (("standard","allowed"),("private","allowed"),("tor","allowed"),("tor-onion","allowed"),("private-onion","denied"),("invalid","denied")):
         result=complete_browser(BASE,call,user,"tethys-ci-model",prompt=f"TETHYS_NATIVE_SEARCH_FIXTURE:{profile}:{expected}",answer="Native search fixture accepted.")
         assert "TETHYS_NATIVE_EXECUTED_" not in result["wire"]
         assert "TETHYS_NATIVE_EXECUTED_" not in json.dumps(result["saved"])
-    complete_browser(BASE,call,admin,"tethys-ci-model",prompt="TETHYS_NATIVE_SEARCH_FIXTURE:tor:allowed",
+    complete_browser(BASE,call,admin,"tethys-ci-model",prompt="TETHYS_NATIVE_SEARCH_FIXTURE:tor:admin",
                      answer="Native search fixture accepted.",admin=True,extra={"tool_ids":[tool_id]})
-    print("PASS native search Standard-only guard, denied private/Tor and admin preservation")
+    print("PASS native search all three profiles, Tor onion, invalid profile and non-Tor onion denial, admin preservation")
 if __name__=="__main__":main()

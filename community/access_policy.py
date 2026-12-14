@@ -32,7 +32,10 @@ def native_source_allowed(tool_id,content):
 def native_args_allowed(name,args,kwargs):
     if name not in NATIVE_SEARCH_FUNCTIONS or args or any(k.startswith("__") for k in kwargs):
         return False
-    if kwargs.get("profile","standard")!="standard" or kwargs.get("category")=="onion":
+    profile=kwargs.get("profile","standard")
+    if profile not in ("standard","private","tor"):
+        return False
+    if kwargs.get("category")=="onion" and profile!="tor":
         return False
     if "operation" in kwargs and kwargs["operation"] not in ("search","quick_lookup","fetch","pdf","reverse_image"):
         return False
@@ -42,10 +45,8 @@ def public_native_spec(spec):
     spec=deepcopy(spec)
     props=spec.get("parameters",{}).get("properties",{})
     if "profile" in props:
-        props["profile"]={**props["profile"],"enum":["standard"],"default":"standard",
-                           "description":"Public standard search only."}
-    if "category" in props and isinstance(props["category"].get("enum"),list):
-        props["category"]["enum"]=[v for v in props["category"]["enum"] if v!="onion"]
+        props["profile"]={**props["profile"],"enum":["standard","private","tor"],"default":"standard",
+                           "description":"Search profile: standard, private or tor. Onion requires tor."}
     return spec
 
 def search_tool_ids():

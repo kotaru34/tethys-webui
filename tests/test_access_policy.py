@@ -40,10 +40,15 @@ class AccessPolicyTests(unittest.TestCase):
             self.assertTrue(native_source_allowed("search",content))
             self.assertFalse(native_source_allowed("search",content+"changed"))
             self.assertTrue(native_args_allowed("search_web",(),{"profile":"standard"}))
-            for args in ({"profile":"tor"},{"profile":"private"},{"category":"onion"},{"__user__":{}},{"operation":"shell"}):
+            for profile in ("standard","private","tor"):
+                self.assertTrue(native_args_allowed("search_web",(),{"profile":profile}))
+            self.assertTrue(native_args_allowed("search_web",(),{"profile":"tor","category":"onion"}))
+            for args in ({"profile":"invalid"},{"profile":None},{"category":"onion"},{"profile":"private","category":"onion"},{"__user__":{}},{"operation":"shell"}):
                 self.assertFalse(native_args_allowed("search_web",(),args))
             self.assertFalse(native_args_allowed("unsafe",(),{}))
             source={"parameters":{"properties":{"profile":{"enum":["standard","private","tor"]},"category":{"enum":["wiki","onion"]}}}}
             result=public_native_spec(source)
-            self.assertEqual(result["parameters"]["properties"]["profile"]["enum"],["standard"])
+            self.assertEqual(result["parameters"]["properties"]["profile"]["enum"],["standard","private","tor"])
+            self.assertEqual(result["parameters"]["properties"]["category"]["enum"],["wiki","onion"])
+            self.assertIsNot(result,source)
             self.assertEqual(source["parameters"]["properties"]["profile"]["enum"],["standard","private","tor"])
