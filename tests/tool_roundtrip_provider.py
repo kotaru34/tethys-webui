@@ -9,12 +9,12 @@ def handle_tool_fixture(payload,chunk):
     messages=payload.get("messages") or []
     if any(m.get("role")=="user" and "TETHYS_MCP_FIXTURE" in str(m.get("content")) for m in messages if isinstance(m,dict)):
         names={x.get("function",{}).get("name") for x in payload.get("tools",[]) if isinstance(x,dict)}
-        if any("private_fixture" in n for n in names if isinstance(n,str)):
+        if any("private-fixture" in n or "private_fixture" in n for n in names if isinstance(n,str)):
             answer="Private connector exposed"
         elif any(m.get("role")=="tool" for m in messages if isinstance(m,dict)):
             answer="MCP fixture completed." if any(m.get("role")=="tool" and "TETHYS_PUBLIC_MCP_RESULT" in str(m.get("content")) for m in messages if isinstance(m,dict)) else "MCP result missing"
-        elif "public_fixture_lookup" in names:
-            chunk(choices=[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"mcp-fixture-call","type":"function","function":{"name":"public_fixture_lookup","arguments":'{"query":"fixture"}'}}]},"finish_reason":None}])
+        elif "public-fixture_lookup" in names:
+            chunk(choices=[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"mcp-fixture-call","type":"function","function":{"name":"public-fixture_lookup","arguments":'{"query":"fixture"}'}}]},"finish_reason":None}])
             chunk(choices=[{"index":0,"delta":{},"finish_reason":"tool_calls"}])
             return True
         else:answer="MCP fixture unavailable: "+",".join(sorted(n for n in names if isinstance(n,str)))
