@@ -72,7 +72,7 @@ def canonical(chat,mid,uid):
     with sqlite3.connect(p.as_uri()+"?mode=ro",uri=True) as db:
         row=db.execute("SELECT output,done,error FROM chat_message WHERE id=? AND chat_id=? AND user_id=?",
                        (chat+"-"+mid,chat,uid)).fetchone()
-    check(row and row[1] and not row[2],"canonical assistant message missing, incomplete or errored")
+    check(row and row[1] and row[2] in (None, "", "null"),"canonical assistant message missing, incomplete or errored")
     return json.loads(row[0] or "[]")
 
 
