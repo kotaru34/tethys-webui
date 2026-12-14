@@ -49,8 +49,21 @@ def inspect(name):
     return json.loads(p.stdout)[0]
 
 
-BROWSER_IMAGE="mcr.microsoft.com/playwright/python:v1.51.1-noble"
-PLAYWRIGHT_VERSION="1.51.1"
+# Official documented version pairs. Pull before creating any fixture.
+BROWSER_VERSIONS=("1.65.3","1.66.0")
+def prepare_browser():
+    for version in BROWSER_VERSIONS:
+        base="mcr.microsoft.com/playwright/python:v"+version+"-noble"
+        print("Checking official browser image:",base,flush=True)
+        if subprocess.run(["docker","image","inspect",base],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode:
+            if subprocess.call(["docker","pull",base]):continue
+        tag="tethys-stage-browser:pw-"+version
+        dockerfile="FROM "+base+"\nRUN python -m pip install --disable-pip-version-check --no-cache-dir playwright=="+version+"\n"
+        if subprocess.run(["docker","build","-t",tag,"-"],input=dockerfile,text=True).returncode:continue
+        if subprocess.call(["docker","run","--rm","--network","none","--shm-size=512m","--memory=2g","--cpus=2","--cap-drop=ALL","--security-opt=no-new-privileges",tag,"python","-c","from playwright.sync_api import sync_playwright; p=sync_playwright().start(); b=p.chromium.launch(headless=True); b.close(); p.stop()"]):continue
+        print("PASS browser dependency and offline Chromium launch",version,flush=True)
+        return tag
+    raise RuntimeError("no documented browser version pair could be prepared; no fixture created")
 
 def host():
     stage,live=inspect(STAGE),inspect("open-webui")
@@ -60,12 +73,12 @@ def host():
     check(stage["Config"]["Labels"]["org.opencontainers.image.revision"]=="9304f20f014b02bcf65931a44368effe68104811","wrong image")
     print("PASS staging guard",flush=True)
     print("NOTICE: disposable Chromium container; downloads browser image and pinned Python client if needed; no host packages installed",flush=True)
+    tag=prepare_browser()
     p=subprocess.run(["docker","run","--rm","-it","--network","container:"+STAGE,
                       "--shm-size=512m","--memory=2g","--cpus=2",
                       "--cap-drop=ALL","--security-opt=no-new-privileges",
                       "--mount","type=bind,src="+str(Path(__file__).resolve())+",dst=/probe.py,readonly",
-                      BROWSER_IMAGE,"bash","-ec",
-                      "python -m pip install --quiet --disable-pip-version-check --no-cache-dir playwright=="+PLAYWRIGHT_VERSION+" && python -u /probe.py --inside"])
+                      tag,"python","-u","/probe.py","--inside"])
     sys.exit(p.returncode)
 
 def browser_test(email,password,token,created):
@@ -121,7 +134,10 @@ def browser_test(email,password,token,created):
             check(any(marker in str(m.get("content","")) for m in replies),"model did not return expected synthetic marker")
             check(not any(item.get("type") in ("reasoning","function_call","function_call_output")
                           for m in replies for item in (m.get("output") or []) if isinstance(item,dict)),"hidden saved output")
-            expect(page.get_by_text(marker,exact=True).first).to_be_visible(timeout=30000)
+            reply=next(m for m in replies if marker in str(m.get("content","")))
+            check(isinstance(reply.get("id"),str),"assistant message ID missing")
+            rendered=page.locator("[id="+json.dumps("message-"+reply["id"])+"]").get_by_text(marker,exact=True).first
+            expect(rendered).to_be_visible(timeout=30000)
             for frame in frames:
                 if not frame.startswith("42"):continue
                 try:data=json.loads(frame[2:])
@@ -130,7 +146,7 @@ def browser_test(email,password,token,created):
                     check((data[1].get("data") or {}).get("type")!="response:completion","privileged response stream event")
             print("PASS actual browser send, final reply and projected stream",flush=True)
             page.reload(wait_until="domcontentloaded")
-            expect(page.get_by_text(marker,exact=True).first).to_be_visible(timeout=60000)
+            expect(rendered).to_be_visible(timeout=60000)
             print("PASS actual Chromium reload and saved answer rendering",flush=True)
         finally:browser.close()
 
