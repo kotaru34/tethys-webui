@@ -338,6 +338,12 @@ def main():
         time.sleep(2)
     else:
         raise RuntimeError("stage health timeout")
+    # Slim deliberately initializes the remote vector client only on first use.
+    # Run the actual factory with the stage's own runtime env and cloned mounts;
+    # disabling migrations avoids concurrent SQLite migrations in this probe.
+    command("docker", "exec", "-e", "ENABLE_DB_MIGRATIONS=false", args.stage_name,
+            "python", "-c",
+            "from open_webui.retrieval.vector.factory import get_vector_db_client; get_vector_db_client()")
     print(command(*base, PG_VERIFY), flush=True)
     with urlopen(web_url + "/api/version", timeout=10) as response:
         version = json.load(response).get("version")
