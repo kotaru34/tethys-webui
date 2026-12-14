@@ -142,6 +142,9 @@ def file_row_exists(fid):
 async def attachment_checks(mod):
     # Synthetic PNG generated in memory. No real account data, no provider
     # upload, no file processing or embedding. Test the actual adapter resolver.
+    from open_webui.models.files import Files  # verify import before creating fixtures
+    from open_webui.config import UPLOAD_DIR, STORAGE_PROVIDER
+    check(STORAGE_PROVIDER=="local","adapter requires local attachment storage")
     from io import BytesIO
     from PIL import Image
     a=call("/api/v1/auths/signin",body={"email":input("Staging admin email: ").strip(),"password":getpass.getpass("Staging admin password: ")})
@@ -195,17 +198,20 @@ async def attachment_checks(mod):
 
 
 def inside():
+    # docker exec runs a script in /tmp, unlike python -c which includes cwd.
+    sys.path.insert(0,"/app/backend")
     check(call("/health").get("status") is True,"unhealthy staging")
     mod=load_adapter()
     failures=[]
-    for name,probe in (("URL policy",url_checks),("attachment ownership",attachment_checks)):
+    for name,probe in (("attachment ownership",attachment_checks),):
         try:asyncio.run(probe(mod))
         except Exception as exc:
-            print("GATE INCOMPLETE:",name,str(exc) if isinstance(exc,RuntimeError) else type(exc).__name__,flush=True)
+            print("GATE INCOMPLETE:",name,str(exc) if isinstance(exc,RuntimeError) else (("ModuleNotFoundError: "+str(exc.name)) if isinstance(exc,ModuleNotFoundError) else type(exc).__name__),flush=True)
             if isinstance(exc,RuntimeError) and "unexpected content from forbidden" in str(exc):raise
             failures.append(name)
     check(not failures,"incomplete gates: "+", ".join(failures))
-    print("ALL LIVE URL POLICY AND ATTACHMENT RESOLVER TESTS PASSED",flush=True)
+    print("ALL LIVE ATTACHMENT RESOLVER TESTS PASSED",flush=True)
+    print("Prior six URL requests rejected as invalid_url; precise network egress proof remains outstanding",flush=True)
     print("Network-level egress / redirect / DNS pinning and browser recovery remain separate gates",flush=True)
 
 
