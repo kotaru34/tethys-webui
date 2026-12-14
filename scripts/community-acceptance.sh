@@ -7,8 +7,20 @@ tag="$2"
 # existing fixture script with our additional checks before its cleanup trap.
 tmp="$(mktemp -d)"
 pids=()
-cleanup(){ for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done; rm -rf "$tmp"; }
+pg_name="tethys-vector-ci-$RANDOM-$"
+pg_port=18084
+cleanup(){ docker rm -f "$pg_name" >/dev/null 2>&1 || true; for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done; rm -rf "$tmp"; }
 trap cleanup EXIT
+# Slim requires a real external vector DB; the main fixture keeps SQLite.
+# Disposable loopback-only service, no host data volumes or production settings.
+docker run -d --name "$pg_name" --publish "127.0.0.1:$pg_port:5432" \
+  -e POSTGRES_USER=fixture -e POSTGRES_PASSWORD=fixture-only -e POSTGRES_DB=fixture \
+  pgvector/pgvector:0.8.1-pg16 >/dev/null
+for i in $(seq 1 60); do
+  if docker exec "$pg_name" pg_isready -h 127.0.0.1 -U fixture -d fixture >/dev/null 2>&1; then break; fi
+  sleep 1
+done
+docker exec "$pg_name" pg_isready -h 127.0.0.1 -U fixture -d fixture
 python "$root/tests/mcp_fixture.py" > "$tmp/mcp-public.log" 2>&1 & pids+=("$!")
 python "$root/tests/mcp_fixture.py" private > "$tmp/mcp-private.log" 2>&1 & pids+=("$!")
 for port in 18082 18083; do
@@ -117,7 +129,7 @@ a="-e ENABLE_OPENAI_API=true"
 if s.count(a)!=1:raise SystemExit("fixture environment anchor changed")
 import hashlib,os
 digest=hashlib.sha256((Path(os.environ["TETHYS_COMMUNITY_ROOT"])/"tests/native_search_fixture.py").read_bytes()).hexdigest()
-s=s.replace(a,"-e TETHYS_COMMUNITY_SEARCH_NATIVE_ID=public_search_fixture -e TETHYS_COMMUNITY_SEARCH_NATIVE_SHA256="+digest+" -e TETHYS_COMMUNITY_MODEL_ID=tethys-ci-model -e 'TETHYS_COMMUNITY_SEARCH_TOOL_IDS=[\"server:mcp:public-fixture\"]' "+a)
+s=s.replace(a,"-e VECTOR_DB=pgvector -e PGVECTOR_DB_URL=postgresql://fixture:fixture-only@127.0.0.1:18084/fixture -e PGVECTOR_INITIALIZE_MAX_VECTOR_LENGTH=4 -e PGVECTOR_CREATE_EXTENSION=true -e TETHYS_COMMUNITY_SEARCH_NATIVE_ID=public_search_fixture -e TETHYS_COMMUNITY_SEARCH_NATIVE_SHA256="+digest+" -e TETHYS_COMMUNITY_MODEL_ID=tethys-ci-model -e 'TETHYS_COMMUNITY_SEARCH_TOOL_IDS=[\"server:mcp:public-fixture\"]' "+a)
 p.write_text(s)
 PY
 bash "$tmp/scripts/container-acceptance.sh" "$build" "$tag"

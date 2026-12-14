@@ -5,9 +5,14 @@ from tool_roundtrip_provider import MARKER,CALL_ID,ANSWER
 def main():
     with sync_playwright() as p:
         browser=p.chromium.launch(headless=True)
-        page=browser.new_page(locale="en-US",viewport={"width":1280,"height":900})
+        context=browser.new_context(locale="en-US",viewport={"width":1280,"height":900})
         frames=[]
-        page.on("websocket",lambda ws:ws.on("framereceived",lambda payload:frames.append(str(payload))))
+        def new_page():
+            page=context.new_page()
+            page.on("websocket",lambda ws:ws.on("framereceived",lambda payload:frames.append(str(payload))))
+            page.on("pageerror",lambda error:print("fixture page error:",str(error)[:500]))
+            return page
+        page=new_page()
         page.goto("http://127.0.0.1:18080/auth",wait_until="domcontentloaded")
         page.locator("#email").fill("user@example.test")
         page.locator("#password").fill("Fixture-Only-Password42!")
@@ -27,13 +32,29 @@ def main():
         editor.fill("TETHYS_CONTROL_FIXTURE:xhigh")
         page.get_by_role("button",name="Send message",exact=True).click()
         expect(page.get_by_text("Control fixture accepted.",exact=True)).to_be_visible(timeout=90000)
-        # Separate new chat to avoid the provider fixture's earlier control prompt.
+        # Fresh page with the same authenticated context, not a reload of the prior chat.
+        page.close()
+        frames.clear()
+        page=new_page()
         page.goto("http://127.0.0.1:18080/",wait_until="domcontentloaded")
         editor=page.locator('[contenteditable="true"][role="textbox"]').first
         expect(editor).to_be_visible(timeout=60000)
+        # Wait for the authenticated Socket.IO handshake, not merely a visible composer.
+        import time
+        deadline=time.monotonic()+30
+        while not any(frame.startswith("40") for frame in frames) and time.monotonic()<deadline:
+            page.wait_for_timeout(100)
+        assert any(frame.startswith("40") for frame in frames),"No authenticated socket handshake on second page"
         editor.fill("TETHYS_NATIVE_TIME_FIXTURE")
-        page.get_by_role("button",name="Send message",exact=True).click()
-        expect(page.get_by_text(ANSWER,exact=True)).to_be_visible(timeout=90000)
+        try:
+            with page.expect_response(lambda r:r.request.method=="POST" and r.url.endswith("/api/chat/completions"),timeout=30000) as response:
+                page.get_by_role("button",name="Send message",exact=True).click()
+            assert response.value.ok,("native tool HTTP",response.value.status)
+            expect(page.get_by_text(ANSWER,exact=True)).to_be_visible(timeout=90000)
+        except Exception:
+            print("native fixture visible text:",page.locator("body").inner_text()[-2500:])
+            print("native fixture websocket frames:",len(frames))
+            raise
         visible=page.locator("body").inner_text()
         wire="\n".join(frames)
         for marker in (MARKER,CALL_ID,"current_timestamp"):
