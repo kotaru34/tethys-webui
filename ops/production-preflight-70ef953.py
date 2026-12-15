@@ -34,9 +34,20 @@ def origin(value):
     p=urlsplit(value)
     if p.scheme not in ("http","https") or not p.hostname or p.username or p.password:return None
     return p.scheme+"://"+p.netloc
+def decode_sqlite_json(value):
+    # SQLite JSON has NUMERIC affinity; JSON numbers can be returned
+    # as native int/float rather than serialized text.
+    if value is None or isinstance(value,(int,float)):
+        return value
+    return json.loads(value)
 def config(db,key,default=None):
     row=db.execute("select value from config where key=?",(key,)).fetchone()
-    return json.loads(row[0]) if row else default
+    if row is None:
+        return default
+    try:
+        return decode_sqlite_json(row[0])
+    except (TypeError,ValueError):
+        raise RuntimeError("invalid SQLite config encoding for "+key+" ("+type(row[0]).__name__+")") from None
 def report_db(data,e):
     p=data/"webui.db"
     require(p.is_file() and not p.is_symlink(),"unexpected live SQLite path")
@@ -68,7 +79,8 @@ def report_db(data,e):
         emit("ACL",report)
         url=config(db,"webui.url",e.get("WEBUI_URL",""))
         emit("CONFIG",{"persisted_webui_origin":origin(url),"runtime_webui_origin":origin(e.get("WEBUI_URL","")),"cors_origins":[origin(x) if x!="*" else "*" for x in e.get("CORS_ALLOW_ORIGIN","*").split(";")],"signup":config(db,"ui.enable_signup",None),"default_role":config(db,"ui.default_user_role",None),"vector_backend":e.get("VECTOR_DB","chroma"),"memory_rows":counts["memory"],"knowledge_rows":counts["knowledge"]})
-        model_params=json.loads(db.execute("select params from model where id=?",(MODEL,)).fetchone()[0] or "{}")
+        model_params=decode_sqlite_json(db.execute("select params from model where id=?",(MODEL,)).fetchone()[0]) or {}
+        require(isinstance(model_params,dict),"model parameters are not a JSON object")
         emit("CONTROLS",{"existing_control_keys":sorted((model_params.get("model_controls") or {}).keys()),"tool_search_engine":config(db,"chat.tool_search.engine",None),"tool_search_enabled":config(db,"chat.tool_search.enable",None),"defer_threshold":config(db,"chat.tool_search.defer_threshold",None),"list_tools":config(db,"chat.tool_search.list_tools",None),"visibility":(config(db,"ui.visibility",{}) or {}).get("chat.single_model_selector"),"automations_enabled":config(db,"automations.enable",None)})
         db.rollback()
     return counts
@@ -133,5 +145,10 @@ def main():
 if __name__=="__main__":
     try:main()
     except Exception as exc:
+        import traceback
+        # Never print exception data or source lines that might contain credentials.
+        frames=traceback.extract_tb(exc.__traceback__)
+        location=" -> ".join(f"{Path(f.filename).name}:{f.lineno}:{f.name}" for f in frames)
         print("STOP:",str(exc) if isinstance(exc,RuntimeError) else type(exc).__name__,file=sys.stderr)
+        print("LOCATION:",location,file=sys.stderr)
         sys.exit(1)
