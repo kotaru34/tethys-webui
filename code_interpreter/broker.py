@@ -11,9 +11,10 @@ import uuid
 from dataclasses import dataclass
 
 from aiohttp import web
+from tethys_code_protocol import MAX_WIRE_BYTES, names, unpack
 
-MAX_REQUEST = 2 * 1024 * 1024
-MAX_REPLY = 4 * 1024 * 1024
+MAX_REQUEST = MAX_WIRE_BYTES
+MAX_REPLY = MAX_WIRE_BYTES
 MAX_CODE = 256 * 1024
 LABEL = "org.tethys.sandbox=code-v1"
 SCOPE = re.compile(r"[0-9a-f]{64}")
@@ -27,9 +28,9 @@ def bounded_env(name, default, low, high):
     return value
 
 
-def reply(request_id, status, stderr="", stdout="", result=""):
+def reply(request_id, status, stderr="", stdout="", result="", artifacts=None):
     return web.json_response(dict(version=1, request_id=request_id, status=status,
-                                  stdout=stdout, stderr=stderr, result=result))
+                                  stdout=stdout, stderr=stderr, result=result, artifacts=artifacts or []))
 
 
 @dataclass
@@ -144,6 +145,9 @@ class Broker:
                 raise ValueError()
             if type(timeout) is not int or not 1 <= timeout <= 600:
                 raise ValueError()
+            files, exports = p.get("files", []), p.get("exports", [])
+            unpack(files)
+            names(exports)
         except (ValueError, KeyError, TypeError, UnicodeError):
             raise web.HTTPBadRequest()
         async with self.lock:
@@ -169,7 +173,7 @@ class Broker:
         keep = False
         try:
             async with asyncio.timeout(timeout):
-                wire = json.dumps({"request_id": rid, "code": code}, ensure_ascii=True).encode("ascii") + b"\n"
+                wire = json.dumps({"request_id": rid, "code": code, "files": files, "exports": exports}, ensure_ascii=True).encode("ascii") + b"\n"
                 s.proc.stdin.write(wire)
                 await s.proc.stdin.drain()
                 raw = await s.proc.stdout.readline()
@@ -180,8 +184,12 @@ class Broker:
                         or result.get("request_id") != rid or result.get("status") not in ("success", "error")
                         or any(not isinstance(result.get(k), str) for k in ("stdout", "stderr", "result"))):
                     raise ValueError()
+                artifacts = result.get("artifacts", [])
+                decoded = unpack(artifacts)
+                if [name for name, _ in decoded] != (exports if result["status"] == "success" else []):
+                    raise ValueError("Unexpected artifacts")
                 keep = True
-                return reply(rid, result["status"], result["stderr"], result["stdout"], result["result"])
+                return reply(rid, result["status"], result["stderr"], result["stdout"], result["result"], artifacts)
         except TimeoutError:
             return reply(rid, "timeout", "Execution timed out; session reset")
         except (ValueError, OSError, TypeError, UnicodeError):
