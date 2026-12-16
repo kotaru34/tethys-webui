@@ -84,6 +84,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(auth, "Bearer test-token")
         self.assertEqual(payload["session_id"], session_scope("alice", "chat"))
         self.assertNotIn("user_id", payload)
+        self.assertEqual(payload["owner_scope"], session_scope("alice", "tethys-code-owner-v1"))
 
     async def test_error_not_success(self):
         self.mode = "error"
