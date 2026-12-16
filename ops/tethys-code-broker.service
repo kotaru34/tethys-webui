@@ -1,0 +1,26 @@
+[Unit]
+Description=Tethys isolated code broker (dedicated sandbox VM only)
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=tethys-code
+Group=tethys-code
+SupplementaryGroups=docker
+WorkingDirectory=/opt/tethys-code/code_interpreter
+EnvironmentFile=/etc/tethys-code/broker.env
+ExecStart=/opt/tethys-code/venv/bin/python /opt/tethys-code/code_interpreter/broker.py
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=90
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target
