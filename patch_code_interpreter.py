@@ -16,13 +16,17 @@ def native(text):
     start = text.index("async def execute_code(")
     end = text.index("\nasync def run_program(", start)
     body = text[start:end]
+    body = once(body, "    code: str,\n", "    code: str,\n    file_ids: Optional[list[str]] = None,\n    export_files: Optional[list[str]] = None,\n")
+    body = once(body, "    __metadata__: dict = None,\n", "    __metadata__: dict = None,\n    __files__: list[dict] = None,\n")
+    body = once(body, "    :param code: The Python code to execute\n", "    :param code: The Python code to execute\n    :param file_ids: Optional attached file IDs to import into the server workspace\n    :param export_files: Optional simple filenames in /workspace to return as downloads\n")
     body = once(body, "        if CODE_INTERPRETER_BLOCKED_MODULES:",
         "        from open_webui.utils.tethys_code_adapter import enabled, execute_for_chat\n"
         "        if CODE_INTERPRETER_BLOCKED_MODULES and not enabled():")
     body = once(body, "        if engine == 'pyodide':",
         "        execution_status = 'success'\n"
         "        if enabled():\n"
-        "            output = await execute_for_chat(code, (__user__ or {}).get('id'), __chat_id__)\n"
+        "            output = await execute_for_chat(code, (__user__ or {}).get('id'), __chat_id__,\n"
+        "                request=__request__, attached=__files__, file_ids=file_ids, export_files=export_files)\n"
         "            execution_status = output['status']\n"
         "            stdout, stderr, result = (output[k] for k in ('stdout', 'stderr', 'result'))\n"
         "        elif engine == 'pyodide':")
@@ -61,6 +65,7 @@ def patch(checkout):
     output = {path: fn(path.read_text()) for path, fn in targets.items()}
     for name, source in (
         ("tethys_code_client.py", "tethys_code_client.py"),
+        ("tethys_code_protocol.py", "tethys_code_protocol.py"),
         ("tethys_code_adapter.py", "owui_adapter.py"),
     ):
         target = base / "utils" / name
