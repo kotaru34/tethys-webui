@@ -14,6 +14,13 @@ BUILTINS=frozenset({
     "list_memories","update_memory","search_chats","view_chat","list_chat_files",
     "query_chat_files","grep_chat_files","view_file","display_file",
 })
+def community_code_enabled():
+    return (os.environ.get('TETHYS_CODE_INTERPRETER_ENABLED') == '1'
+            and os.environ.get('TETHYS_COMMUNITY_CODE_INTERPRETER_ENABLED') == '1')
+
+def builtin_allowed(name):
+    return name in BUILTINS or (name == 'execute_code' and community_code_enabled())
+
 def model_id():
     return os.environ.get("TETHYS_COMMUNITY_MODEL_ID","").strip()
 NATIVE_SEARCH_FUNCTIONS=frozenset({"search_web","lookup","search_images","search_videos","read_webpage","read_pdf","reverse_image"})
@@ -107,6 +114,8 @@ def normalize_browser_payload(body):
     if not isinstance(features,dict):
         raise ValueError("Invalid chat features")
     body["features"]={"memory":features.get("memory") is True}
+    if community_code_enabled():
+        body["features"]["code_interpreter"]=features.get("code_interpreter") is True
     body["tool_ids"]=allowed
     body["stream"]=True
     body.pop("background_tasks",None)
