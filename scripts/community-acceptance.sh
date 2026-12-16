@@ -11,6 +11,19 @@ pg_name="tethys-vector-ci-${RANDOM}-${BASHPID}"
 pg_port=18084
 cleanup(){ docker rm -fv "$pg_name" >/dev/null 2>&1 || true; for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done; rm -rf "$tmp"; }
 trap cleanup EXIT
+# Enabled only on a disposable CI runner, never by a normal production build.
+if [[ "${TETHYS_CODE_CI_ENABLE:-0}" == 1 ]]; then
+  docker build -t tethys-code-combined-ci "$root/code_interpreter"
+  export TETHYS_SANDBOX_IMAGE="$(docker image inspect tethys-code-combined-ci --format '{{.Id}}')"
+  export TETHYS_CODE_INTERPRETER_TOKEN="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+  export TETHYS_SANDBOX_PORT=18765
+  python "$root/code_interpreter/broker.py" > "$tmp/code-broker.log" 2>&1 & pids+=("$!")
+  for i in $(seq 1 50); do
+    if [[ "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:18765/v1/execute)" == 401 ]]; then break; fi
+    sleep .2
+  done
+  [[ "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:18765/v1/execute)" == 401 ]]
+fi
 [[ "$pg_name" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || { echo "Invalid fixture container name" >&2; exit 1; }
 # Slim requires a real external vector DB; the main fixture keeps SQLite.
 # Disposable loopback-only service, no host data volumes or production settings.
@@ -34,6 +47,7 @@ done
 cp -a "$build/analytics/." "$tmp/"
 cp "$root/tests/browser_transport.py" "$tmp/tests/browser_transport.py"
 cp "$root/tests/tool_roundtrip_provider.py" "$tmp/tests/tool_roundtrip_provider.py"
+cp "$root/tests/code_interpreter_provider.py" "$tmp/tests/code_interpreter_provider.py"
 cp "$root/tests/tethys_schema_provider.py" "$tmp/tests/tethys_schema_provider.py"
 python3 - "$tmp/tests/mock_provider.py" <<'PY'
 from pathlib import Path
@@ -111,6 +125,9 @@ done
 stage native-search python "$TETHYS_COMMUNITY_ROOT/tests/native_search_acceptance.py" "$(cat "$work/accounts.json")" "$second"
 stage tethys-schema python "$TETHYS_COMMUNITY_ROOT/tests/tethys_schema_acceptance.py"
 stage chromium python "$TETHYS_COMMUNITY_ROOT/tests/browser_ui_acceptance.py"
+if [[ "${TETHYS_CODE_CI_ENABLE:-0}" == 1 ]]; then
+  stage code-interpreter python "$TETHYS_COMMUNITY_ROOT/tests/code_interpreter_smoke.py"
+fi
 stage global-filter python "$TETHYS_COMMUNITY_ROOT/tests/global_filter_acceptance.py"
 stage inherited-resources python "$TETHYS_COMMUNITY_ROOT/tests/inherited_resources_acceptance.py" "$(cat "$work/accounts.json")" "$second"
 docker exec -i "$name" python - < "$TETHYS_COMMUNITY_ROOT/ops/inventory.py" > "$work/redacted-inventory.json"
@@ -145,6 +162,8 @@ assert model["id"]=="tethys-ci-model",model
 import hashlib,os
 digest=hashlib.sha256((Path(os.environ["TETHYS_COMMUNITY_ROOT"])/"tests/native_search_fixture.py").read_bytes()).hexdigest()
 s=s.replace(a,"-e VECTOR_DB=pgvector -e PGVECTOR_DB_URL=postgresql://fixture:fixture-only@127.0.0.1:18084/fixture -e PGVECTOR_INITIALIZE_MAX_VECTOR_LENGTH=4 -e PGVECTOR_CREATE_EXTENSION=true -e TETHYS_COMMUNITY_SEARCH_NATIVE_ID=public_search_fixture -e TETHYS_COMMUNITY_SEARCH_NATIVE_SHA256="+digest+" -e TETHYS_COMMUNITY_MODEL_ID=tethys-ci-model -e 'TETHYS_COMMUNITY_SEARCH_TOOL_IDS=[\"server:mcp:public-fixture\"]' "+a)
+if os.environ.get("TETHYS_CODE_CI_ENABLE")=="1":
+    s=s.replace(a,"-e ENABLE_CODE_INTERPRETER=true -e TETHYS_CODE_INTERPRETER_ENABLED=1 -e TETHYS_COMMUNITY_CODE_INTERPRETER_ENABLED=1 -e TETHYS_CODE_INTERPRETER_URL=http://127.0.0.1:18765 -e TETHYS_CODE_INTERPRETER_TOKEN "+a)
 p.write_text(s)
 PY
 bash "$tmp/scripts/container-acceptance.sh" "$build" "$tag"
