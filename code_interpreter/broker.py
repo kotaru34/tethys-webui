@@ -40,6 +40,7 @@ class Session:
     owner: str
     last_used: float
     busy: bool = True
+    paused: bool = False
 
 
 async def docker(*args, capture=False, timeout=15):
@@ -78,9 +79,13 @@ class Broker:
 
     async def start(self):
         await docker("image", "inspect", self.image)
+        if (await docker("info", "--format", "{{.CgroupVersion}}", capture=True)).strip() != b"2":
+            raise RuntimeError("Sandbox broker requires cgroup v2")
         # One broker per dedicated daemon; remove abandoned containers after restart.
         names = (await docker("ps", "-aq", "--filter", "label=" + LABEL, capture=True)).decode().split()
         for name in names:
+            with contextlib.suppress(Exception):
+                await docker("unpause", name)
             await docker("rm", "-f", name)
 
     async def spawn(self, owner):
@@ -88,6 +93,7 @@ class Broker:
         args = [
             "docker", "run", "--rm", "-i", "--pull=never", "--name", name,
             "--label", LABEL, "--network=none", "--read-only", "--cap-drop=ALL",
+            "--log-driver=none", "--ipc=private", "--shm-size=32m",
             "--security-opt=no-new-privileges", "--user=65532:65532",
             "--memory=768m", "--memory-swap=768m", "--cpus=1", "--pids-limit=64",
             "--ulimit", "nofile=256:256", "--ulimit", "core=0:0",
@@ -104,6 +110,8 @@ class Broker:
 
     async def destroy(self, session):
         # Kill the actual container, not just the attached Docker CLI.
+        with contextlib.suppress(Exception):
+            await docker("unpause", session.name)
         try:
             await docker("rm", "-f", session.name)
         except Exception:
@@ -182,6 +190,9 @@ class Broker:
         keep = False
         try:
             async with asyncio.timeout(timeout):
+                if s.paused:
+                    await docker("unpause", s.name)
+                    s.paused = False
                 wire = json.dumps({"request_id": rid, "code": code, "files": files, "exports": exports}, ensure_ascii=True).encode("ascii") + b"\n"
                 s.proc.stdin.write(wire)
                 await s.proc.stdin.drain()
@@ -197,11 +208,13 @@ class Broker:
                 decoded = unpack(artifacts)
                 if [name for name, _ in decoded] != (exports if result["status"] == "success" else []):
                     raise ValueError("Unexpected artifacts")
+                await docker("pause", s.name)
+                s.paused = True
                 keep = True
                 return reply(rid, result["status"], result["stderr"], result["stdout"], result["result"], artifacts)
         except TimeoutError:
             return reply(rid, "timeout", "Execution timed out; session reset")
-        except (ValueError, OSError, TypeError, UnicodeError):
+        except (ValueError, OSError, TypeError, UnicodeError, RuntimeError):
             return reply(rid, "error", "Sandbox stopped or protocol invalid; session reset")
         finally:
             async with self.lock:
