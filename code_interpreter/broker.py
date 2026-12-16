@@ -37,6 +37,7 @@ def reply(request_id, status, stderr="", stdout="", result="", artifacts=None):
 class Session:
     name: str
     proc: asyncio.subprocess.Process
+    owner: str
     last_used: float
     busy: bool = True
 
@@ -68,6 +69,8 @@ class Broker:
             raise ValueError("Broker requires a strong service token")
         self.max_sessions = bounded_env("TETHYS_SANDBOX_MAX_SESSIONS", 8, 1, 64)
         self.max_active = bounded_env("TETHYS_SANDBOX_MAX_ACTIVE", 2, 1, 16)
+        self.max_per_owner = bounded_env("TETHYS_SANDBOX_MAX_PER_OWNER", 3, 1, 16)
+        self.max_active_per_owner = bounded_env("TETHYS_SANDBOX_MAX_ACTIVE_PER_OWNER", 1, 1, 16)
         self.ttl = bounded_env("TETHYS_SANDBOX_IDLE_SECONDS", 1800, 60, 86400)
         self.sessions = {}
         self.lock = asyncio.Lock()
@@ -80,7 +83,7 @@ class Broker:
         for name in names:
             await docker("rm", "-f", name)
 
-    async def spawn(self):
+    async def spawn(self, owner):
         name = "tethys-code-" + uuid.uuid4().hex
         args = [
             "docker", "run", "--rm", "-i", "--pull=never", "--name", name,
@@ -97,7 +100,7 @@ class Broker:
         p = await asyncio.create_subprocess_exec(
             *args, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL, limit=MAX_REPLY + 1)
-        return Session(name, p, time.monotonic())
+        return Session(name, p, owner, time.monotonic())
 
     async def destroy(self, session):
         # Kill the actual container, not just the attached Docker CLI.
@@ -136,8 +139,10 @@ class Broker:
             p = await request.json()
             if not isinstance(p, dict) or type(p.get("version")) is not int or p["version"] != 1:
                 raise ValueError()
-            rid, scope, code, timeout = (p[k] for k in ("request_id", "session_id", "code", "timeout_seconds"))
+            rid, scope, owner, code, timeout = (p[k] for k in ("request_id", "session_id", "owner_scope", "code", "timeout_seconds"))
             if not isinstance(rid, str) or not REQUEST_ID.fullmatch(rid):
+                raise ValueError()
+            if not isinstance(owner, str) or not SCOPE.fullmatch(owner):
                 raise ValueError()
             if not isinstance(scope, str) or not SCOPE.fullmatch(scope):
                 raise ValueError()
@@ -154,17 +159,21 @@ class Broker:
             if self.max_sessions == 0:
                 return reply(rid, "unavailable", "Sandbox cleanup fault; operator intervention required")
             s = self.sessions.get(scope)
-            if self.active >= self.max_active or (s and s.busy):
+            if s and s.owner != owner:
+                return reply(rid, "error", "Sandbox scope mismatch")
+            owner_sessions = [v for v in self.sessions.values() if v.owner == owner]
+            if (self.active >= self.max_active or (s and s.busy)
+                    or sum(v.busy for v in owner_sessions) >= self.max_active_per_owner):
                 return reply(rid, "busy", "Sandbox execution capacity busy")
             if s and s.proc.returncode is not None:
                 await self.destroy(s)
                 self.sessions.pop(scope, None)
                 s = None
             if s is None:
-                if len(self.sessions) >= self.max_sessions:
+                if len(self.sessions) >= self.max_sessions or len(owner_sessions) >= self.max_per_owner:
                     return reply(rid, "busy", "Sandbox session capacity busy")
                 try:
-                    s = await self.spawn()
+                    s = await self.spawn(owner)
                 except Exception:
                     return reply(rid, "unavailable", "Sandbox failed to start")
                 self.sessions[scope] = s
