@@ -71,6 +71,7 @@ def request_payload(code, user_id, chat_id, timeout, files=None, exports=None):
     names(exports)
     return {"version": 1, "request_id": uuid.uuid4().hex,
             "session_id": session_scope(user_id, chat_id),
+            "owner_scope": session_scope(user_id, "tethys-code-owner-v1"),
             "code": code, "timeout_seconds": timeout, "files": files, "exports": exports}
 
 
