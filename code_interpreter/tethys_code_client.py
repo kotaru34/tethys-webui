@@ -12,8 +12,13 @@ from urllib.parse import urlsplit
 
 import aiohttp
 
+if __package__:
+    from .tethys_code_protocol import MAX_WIRE_BYTES, names, unpack
+else:
+    from tethys_code_protocol import MAX_WIRE_BYTES, names, unpack
+
 MAX_CODE_BYTES = 256 * 1024
-MAX_REPLY_BYTES = 4 * 1024 * 1024
+MAX_REPLY_BYTES = MAX_WIRE_BYTES
 STATUSES = frozenset(("success", "error", "timeout", "busy", "unavailable"))
 
 
@@ -58,12 +63,15 @@ class Settings:
                    int(os.environ.get("TETHYS_CODE_INTERPRETER_TIMEOUT", "120")))
 
 
-def request_payload(code, user_id, chat_id, timeout):
+def request_payload(code, user_id, chat_id, timeout, files=None, exports=None):
     if not isinstance(code, str) or not code.strip() or len(code.encode("utf-8")) > MAX_CODE_BYTES:
         raise ValueError("Invalid or oversized Python source")
+    files, exports = files if files is not None else [], exports if exports is not None else []
+    unpack(files)
+    names(exports)
     return {"version": 1, "request_id": uuid.uuid4().hex,
             "session_id": session_scope(user_id, chat_id),
-            "code": code, "timeout_seconds": timeout}
+            "code": code, "timeout_seconds": timeout, "files": files, "exports": exports}
 
 
 def decode_reply(raw, request_id):
@@ -76,13 +84,17 @@ def decode_reply(raw, request_id):
         raise ValueError("Invalid sandbox response")
     if any(not isinstance(data.get(k), str) for k in ("stdout", "stderr", "result")):
         raise ValueError("Invalid sandbox output")
-    return {k: data[k] for k in ("status", "stdout", "stderr", "result")}
+    result = {k: data[k] for k in ("status", "stdout", "stderr", "result")}
+    if "artifacts" in data:
+        unpack(data["artifacts"])
+        result["artifacts"] = data["artifacts"]
+    return result
 
 
-async def execute(settings, *, code, user_id, chat_id):
+async def execute(settings, *, code, user_id, chat_id, files=None, exports=None):
     """One bounded request; no retry or fallback after ambiguous execution."""
     try:
-        payload = request_payload(code, user_id, chat_id, settings.timeout)
+        payload = request_payload(code, user_id, chat_id, settings.timeout, files, exports)
     except (ValueError, UnicodeError):
         return failure("Invalid code or execution scope")
     try:
@@ -101,7 +113,11 @@ async def execute(settings, *, code, user_id, chat_id):
                     raw.extend(chunk)
                     if len(raw) > MAX_REPLY_BYTES:
                         return failure("Sandbox response exceeds limit")
-                return decode_reply(raw, payload["request_id"])
+                result = decode_reply(raw, payload["request_id"])
+                returned = [a["name"] for a in result.get("artifacts", [])]
+                if (result["status"] == "success" and returned != payload["exports"]) or (result["status"] != "success" and returned):
+                    raise ValueError("Unexpected sandbox artifacts")
+                return result
     except TimeoutError:
         return failure("Sandbox execution deadline exceeded; outcome unknown", "timeout")
     except (aiohttp.ClientError, OSError, ValueError, UnicodeError, TypeError):
