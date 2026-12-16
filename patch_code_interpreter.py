@@ -29,6 +29,8 @@ def native(text):
         "                request=__request__, attached=__files__, file_ids=file_ids, export_files=export_files)\n"
         "            execution_status = output['status']\n"
         "            stdout, stderr, result = (output[k] for k in ('stdout', 'stderr', 'result'))\n"
+        "        elif file_ids or export_files:\n"
+        "            return JSONCodec.dumps({'status': 'error', 'stderr': 'File transfer requires Tethys server interpreter', 'stdout': '', 'result': ''})\n"
         "        elif engine == 'pyodide':")
     body = once(body, "            'status': 'success',", "            'status': execution_status,")
     return text[:start] + body + text[end:]
