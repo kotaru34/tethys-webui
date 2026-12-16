@@ -216,8 +216,8 @@ def patch_tools(s):
         "        ('model', (model_meta.get('knowledge') or []) if user.role == 'admin' else []),")
     s=replace(s,"    for func in builtin_functions:\n        callable =",
         "    if user.get('role') != 'admin':\n"
-        "        from open_webui.utils.tethys_community_access import BUILTINS\n"
-        "        builtin_functions = [func for func in builtin_functions if func.__name__ in BUILTINS]\n"
+        "        from open_webui.utils.tethys_community_access import BUILTINS, builtin_allowed\n"
+        "        builtin_functions = [func for func in builtin_functions if builtin_allowed(func.__name__)]\n"
         "        tools_dict = {name: value for name, value in tools_dict.items() if name in BUILTINS}\n"
         "    for func in builtin_functions:\n        callable =")
     s=replace(s,"    for tool_id in tool_ids:\n        tool = tool_models.get(tool_id)",
