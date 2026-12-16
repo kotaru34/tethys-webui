@@ -61,3 +61,16 @@ class AccessPolicyTests(unittest.TestCase):
             self.assertEqual(result["parameters"]["properties"]["category"]["enum"],["wiki","onion"])
             self.assertIsNot(result,source)
             self.assertEqual(source["parameters"]["properties"]["profile"]["enum"],["standard","private","tor"])
+
+    def test_sandbox_feature_requires_explicit_community_opt_in(self):
+        from community.access_policy import builtin_allowed
+        env={"TETHYS_COMMUNITY_MODEL_ID":"yuki","TETHYS_CODE_INTERPRETER_ENABLED":"1"}
+        body={"model":"yuki","features":{"code_interpreter":True,"web_search":True}}
+        with patch.dict(os.environ,env,clear=True):
+            self.assertFalse(builtin_allowed("execute_code"))
+            self.assertEqual(normalize_browser_payload(dict(body))["features"],{"memory":False})
+        with patch.dict(os.environ,{**env,"TETHYS_COMMUNITY_CODE_INTERPRETER_ENABLED":"1"},clear=True):
+            self.assertTrue(builtin_allowed("execute_code"))
+            self.assertFalse(builtin_allowed("run_program"))
+            self.assertEqual(normalize_browser_payload(dict(body))["features"],{"memory":False,"code_interpreter":True})
+            self.assertFalse(normalize_browser_payload({"model":"yuki"})["features"]["code_interpreter"])
