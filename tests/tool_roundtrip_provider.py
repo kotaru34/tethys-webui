@@ -19,6 +19,9 @@ def fixture_called(messages,call_id):
                if isinstance(c,dict))
 
 def handle_tool_fixture(payload,chunk):
+    from code_interpreter_provider import handle_code_fixture
+    if handle_code_fixture(payload,chunk):
+        return True
     from tethys_schema_provider import handle
     if handle(payload,chunk):
         return True
