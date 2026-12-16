@@ -6,6 +6,7 @@ import unittest
 from aiohttp import web, ClientSession
 from broker import Broker, MAX_REQUEST
 from tethys_code_client import Settings, execute
+from tethys_code_protocol import pack, unpack
 
 
 @unittest.skipUnless(os.environ.get("TETHYS_DOCKER_ACCEPTANCE") == "1", "requires disposable Docker daemon")
@@ -24,8 +25,8 @@ class SandboxAcceptance(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         await self.runner.cleanup()
 
-    async def run_code(self, code, user="alice", chat="one", settings=None):
-        return await execute(settings or self.settings, code=code, user_id=user, chat_id=chat)
+    async def run_code(self, code, user="alice", chat="one", settings=None, **kwargs):
+        return await execute(settings or self.settings, code=code, user_id=user, chat_id=chat, **kwargs)
 
     async def test_real_sandbox(self):
         a = await self.run_code("x = 42; print('hello'); open('marker','w').write('alice')")
@@ -75,3 +76,18 @@ print(numpy.arange(4).sum())
         async with ClientSession() as session:
             async with session.post(self.settings.url + "/v1/execute", json={}) as r:
                 self.assertEqual(r.status, 401)
+
+    async def test_files_and_quota(self):
+        result = await self.run_code(
+            "from pathlib import Path; Path('report.csv').write_bytes(Path('input-test.csv').read_bytes() + b'\\n42')",
+            files=[pack("input-test.csv", b"value")], exports=["report.csv"])
+        self.assertEqual(result["status"], "success", result)
+        self.assertEqual(unpack(result["artifacts"]), [("report.csv", b"value\n42")])
+        result = await self.run_code("import os; os.symlink('/etc/passwd','bad.txt')", exports=["bad.txt"])
+        self.assertEqual(result["status"], "error", result)
+        self.assertFalse(result.get("artifacts"))
+        result = await self.run_code("from pathlib import Path; print(Path('input-test.csv').exists())", user="bob")
+        self.assertEqual(result["stdout"].strip(), "False")
+        for chat in ("two", "three"):
+            self.assertEqual((await self.run_code("print(1)", chat=chat))["status"], "success")
+        self.assertEqual((await self.run_code("print(1)", chat="four"))["status"], "busy")
