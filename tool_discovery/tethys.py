@@ -4,6 +4,13 @@ import json
 
 SCHEMA_TOOL_NAME = "get_tool_schemas"
 PROTOCOL = "tethys-tool-schema-v1"
+CALL_FORMAT = (
+    'Call deferred tools with call_tool and ordinary JSON objects, illustrative example: '
+    '{"calls":[{"tool_name":"example_tool","params":{"query":"example"}}]}. '
+    'Use an exact tool name from the catalog and its loaded schema. '
+    'For no arguments use "params":{}. Never encode params as a string. '
+    'Batch independent calls in the calls array. Wait for dependent results.'
+)
 DEFAULT_PROMPT = (
     "Use tools only when needed to satisfy the user's request. "
     "Directly available tools can be called normally. "
@@ -11,11 +18,9 @@ DEFAULT_PROMPT = (
     "Load only the schemas you need with get_tool_schemas(names=[\"exact_name\", ...]). "
     "If the catalog is not included, get_tool_schemas(names=[]) retrieves it. "
     "Reuse schemas already present in the conversation. "
-    "Invoke deferred tools through call_tool(calls=[{\"tool_name\":\"exact_name\",\"params\":\"{}\"}]); "
-    "params is a JSON-encoded object conforming to the tool schema. "
-    "Batch independent calls when appropriate. "
     "Do not invent tool names, repeatedly request unchanged schemas, or search for capabilities absent from the catalog. "
-    "If no available tool satisfies the request, use the information already available or explain the limitation."
+    "If no available tool satisfies the request, use the information already available or explain the limitation. "
+    + CALL_FORMAT
 )
 
 
@@ -41,7 +46,12 @@ def build_catalog(candidates, include_descriptions=True, max_chars=100):
 
 
 def make_instruction(prompt, catalog, list_tools):
-    return "<available_tools>\n" + (prompt if prompt and prompt.strip() else DEFAULT_PROMPT) + (
+    # The wire contract remains explicit even when an existing custom prompt uses the old format.
+    instruction = (
+        prompt.strip() + "\nCurrent call_tool format (overrides older format instructions): " + CALL_FORMAT
+        if prompt and prompt.strip() else DEFAULT_PROMPT
+    )
+    return "<available_tools>\n" + instruction + (
         "\n" + catalog if list_tools else "\n"
     ) + "</available_tools>"
 
