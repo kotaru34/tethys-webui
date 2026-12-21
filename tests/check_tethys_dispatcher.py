@@ -4,6 +4,7 @@ import asyncio
 import json
 import math
 import re
+import random
 import sys
 import types
 from pathlib import Path
@@ -29,8 +30,16 @@ async def main(root):
                  SCHEMA_TOOL_NAME=tethys.SCHEMA_TOOL_NAME, build_catalog=tethys.build_catalog,
                  make_instruction=tethys.make_instruction, get_tool_schemas=tethys.get_tool_schemas,
                  add_or_update_system_message=lambda text, messages, **kw: [*messages, {"content": text}])
-    functions(utils / "tool_calling.py", ["parse_arguments", "_check_json_value"], scope)
-    functions(utils / "tool_search.py", ["apply_tool_search", "_dispatch_fields", "_dispatch_parse", "split_tool_call_batches", "resolve_tool_call"], scope)
+    functions(utils / "tool_calling.py", ["parse_arguments", "_check_json_value", "_coerce_scalar",
+                                        "_coerce", "normalize_arguments"], scope)
+    calling = types.ModuleType("open_webui.utils.tool_calling")
+    calling._check_json_value = scope["_check_json_value"]
+    calling.normalize_arguments = scope["normalize_arguments"]
+    sys.modules[calling.__name__] = calling
+    functions(utils / "tool_search.py", ["apply_tool_search", "_dispatch_fields", "_dispatch_parse",
+              "_dispatch_json_pairs", "_dispatch_json_load", "_dispatch_trailing_commas", "_dispatch_json_hint",
+              "_dispatch_read", "_dispatch_aliases", "_dispatch_params_hint", "_dispatch_entries", "_dispatch_schema_errors",
+              "split_tool_call_batches", "resolve_tool_call"], scope)
 
     class Config:
         engine = "tethys"
@@ -71,6 +80,10 @@ async def main(root):
     owner = await registry("tethys", "admin", ["terminal", "other"])
     community = await registry("tethys", "user", ["other"])
     legacy = await registry("bm25", "admin", ["other"])
+    owner["terminal"]["spec"]["parameters"] = {
+        "type": "object", "properties": {"command": {"type": "string"}, "sudo": {"type": "boolean"}},
+        "required": ["command"], "additionalProperties": False,
+    }
     for registry_, expected_type, hidden, strict in [
         (owner, "object", False, False), (community, "object", True, False),
         (legacy, "string", True, True),
@@ -81,10 +94,13 @@ async def main(root):
         params = wrapper["spec"]["parameters"]["properties"]["calls"]["items"]["properties"]["params"]
         assert params["type"] == expected_type
 
-    def batch(entries, registry_=owner):
+    def raw_batch(raw, registry_=owner):
         return scope["split_tool_call_batches"]([{"id": "test", "function": {
-            "name": "call_tool", "arguments": json.dumps({"calls": entries})
+            "name": "call_tool", "arguments": raw
         }}], registry_)
+
+    def batch(entries, registry_=owner):
+        return raw_batch(json.dumps({"calls": entries}), registry_)
 
     def invoke(params, name="terminal", registry_=owner):
         item, = batch([{"tool_name": name, "params": params}], registry_)
@@ -129,7 +145,7 @@ async def main(root):
         for message in expected:
             assert message in error, error
 
-    reject({"calls": [{"tool_name": "terminal", "params": {}}, {"params": {}}, {"tool_name": "terminal"}]},
+    reject({"calls": [{"tool_name": "terminal", "params": {}}, {"params": {}}, {"tool_name": "terminal"}, {"tool_name": "terminal"}]},
            "calls[1] (call 2): missing field(s): tool_name", "calls[2] (call 3): missing field(s): params",
            "key order does not matter")
     reject({"calls": [{"tool_name": "terminal", "params": {}, "unexpected": "SECRET_VALUE"}]},
@@ -141,12 +157,93 @@ async def main(root):
     reject({"calls": ["terminal"]}, "calls[0] (call 1): expected an object")
     reject('{"calls":[', "call_tool arguments: invalid JSON at line 1, column", raw=True)
 
+    # Shape repair must preserve the exact requested target and argument content.
+    entry = {"tool_name": "terminal", "params": args}
+    aliases = {"name": "terminal", "arguments": args}
+    for model_payload in [
+        entry, [entry], {"calls": entry}, {"calls": json.dumps([entry])},
+        {"calls": [json.dumps(entry)]}, {"calls": [aliases]},
+        {"calls": [{"params": args}], "tool_name": "terminal"},
+        {"calls": [{"type": "function", "function": aliases}]},
+        {"calls": [{"tool_name": "terminal", **args}]},
+        {"calls": [{"params": args}, {"tool_name": "terminal"}]},
+        {"calls": [{"tool_name": "terminal"}, {"params": args}]},
+        {"calls": [{"tool": "terminal", "args": json.dumps(args)}]},
+    ]:
+        raw = json.dumps(model_payload)
+        item, = raw_batch(raw)
+        assert not item.get("execution_error"), item
+        assert item["provider_batch"]["function"]["arguments"] == raw
+        assert not scope["resolve_tool_call"](item, owner), item
+        assert item["function"]["name"] == "terminal"
+        assert json.loads(item["function"]["arguments"]) == args
+
+    # Native JSON, fenced JSON, double encoding and trailing commas outside strings.
+    rng = random.Random(382)
+    for _ in range(100):
+        alphabet = "abcd$,{}[] :;é" + ''.join(map(chr, [92, 34, 39, 10, 9]))
+        exact = "".join(rng.choice(alphabet) for _ in range(80))
+        command_args = {"command": exact, "sudo": False}
+        entry_text = json.dumps({"tool_name": "terminal", "params": command_args}, ensure_ascii=False)
+        for raw in ('{"calls":[' + entry_text + ',],}', json.dumps('{"calls":[' + entry_text + ']}'),
+                    chr(96)*3 + "json" + chr(10) + entry_text + chr(10) + chr(96)*3):
+            item, = raw_batch(raw)
+            assert not item.get("execution_error"), item
+            assert not scope["resolve_tool_call"](item, owner)
+            assert json.loads(item["function"]["arguments"]) == command_args
+
+    # Explicit Python literals remain supported; broken JSON escapes are not guessed.
+    raw = repr({"calls": [entry]})
+    item, = raw_batch(raw)
+    assert not scope["resolve_tool_call"](item, owner)
+    assert json.loads(item["function"]["arguments"]) == args
+
+    # Multiple explicit pairs collapse in order, never crossing another complete member.
+    items = batch([{"tool_name": "terminal"}, {"params": args}, {"params": {}}, {"tool_name": "other"}])
+    assert len(items) == 2 and [item["dispatcher_index"] for item in items] == [0, 2]
+    assert all(not scope["resolve_tool_call"](item, owner) for item in items)
+    assert [item["function"]["name"] for item in items] == ["terminal", "other"]
+
+    reject({"calls": [{"params": args}, {"params": args}], "tool_name": "terminal"}, "unexpected field(s)")
+    reject({"calls": [entry, {"tool_name": "terminal"}]},
+           "calls[1] (call 2): missing field(s): params", "extra/incomplete call")
+    reject({"calls": [{"tool_name": "terminal", "name": "other", "params": args}]},
+           "competing fields", "tool_name")
+    reject('{"calls":[{"tool_name":"terminal","tool_name":"other","params":{}}]}',
+           "calls[0]", "duplicate JSON field", raw=True)
+    reject('{"calls":[{"tool_name":"terminal","params":{"command":"first","command":"second"}}]}',
+           "calls[0].params", "duplicate JSON field", raw=True)
+    reject('{"calls":[{"tool_name":"terminal","params":{"command":"redacted' + chr(92) + '$d"}}]}',
+           "invalid JSON", "backslashes inside strings must be doubled", raw=True)
+    reject('{"calls":[{"tool_name":"terminal","params":{,}}]}', "invalid JSON", raw=True)
+    reject('{"calls":[{"tool_name":"terminal","params":{"command":"REDACTED_SECRET', "Close the string", raw=True)
+
+    for params, expected in [
+        ({"commmand": "REDACTED_SECRET"}, ("params.command: required argument missing", "params.commmand: unknown argument", "Did you mean 'command'")),
+        ({"command": ["hostname"]}, ("params.command: expected string",)),
+        ({"sudo": True}, ("params.command: required argument missing",)),
+        ('{"command":"one","command":"two"}', ("duplicate JSON field",)),
+    ]:
+        item, error = invoke(params)
+        assert error and all(message in error for message in expected), error
+        assert "REDACTED_SECRET" not in error
+        assert item["function"]["name"] == "call_tool"
+
+    item, error = invoke(args, "termnal")
+    assert "Did you mean 'terminal'" in error and item["function"]["name"] == "call_tool"
+    # Recovery does not expose a tool absent from the request-local registry.
+    item, = raw_batch(json.dumps({"calls": {"name": "terminal", "arguments": args}}), community)
+    assert scope["resolve_tool_call"](item, community)
+    # Other engines reject noncanonical shapes as before.
+    item, = raw_batch(json.dumps({"calls": {"tool_name": "other", "params": {}}}), legacy)
+    assert "execution_error" in item
+
     for name in ("missing", "call_tool", "get_tool_schemas"):
         item, error = invoke({}, name)
         assert error and item["function"]["name"] == "call_tool"
     item, error = invoke(args, registry_=community)
     assert error and item["function"]["name"] == "call_tool"
-    print("PASS composed dispatcher: object schemas, exact quoted commands, precise batch/JSON diagnostics, legacy replay, admin visibility and registry ACL")
+    print("PASS composed dispatcher: object schemas, exact quoted commands, structural recovery, exact payload preservation, schema diagnostics, legacy replay, admin visibility and registry ACL")
 
 
 if __name__ == "__main__":

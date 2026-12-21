@@ -108,12 +108,25 @@ def handle(payload, chunk):
                     {"tool_name": "get_current_timestamp", "params": {}},
                     {"params": {}},
                     {"tool_name": "get_current_timestamp"},
+                    {"tool_name": "get_current_timestamp"},
                 ]})
             error = result("bad-shape")
             assert "calls[1] (call 2): missing field(s): tool_name" in error
             assert "calls[2] (call 3): missing field(s): params" in error
             assert "No calls in this batch were executed" in error
             assert "key order does not matter" in error
+            return reply(ANSWER)
+        if mode == "recovery":
+            examples = [
+                {"calls": {"name": "get_current_timestamp", "arguments": {}}},
+                {"calls": [{"params": {}}, {"tool_name": "get_current_timestamp"}]},
+                {"calls": [{"params": {}}], "tool_name": "get_current_timestamp"},
+            ]
+            for index, args in enumerate(examples):
+                cid = f"recover-{index}"
+                if result(cid) is None:
+                    return invoke(cid, "call_tool", args)
+                assert "current_timestamp" in result(cid), "recovered call did not execute"
             return reply(ANSWER)
         if mode == "legacy":
             if result("legacy-execute") is None:
