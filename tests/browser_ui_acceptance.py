@@ -1,8 +1,20 @@
 """Actual Chromium fixture; no screenshots or production credentials."""
 from playwright.sync_api import sync_playwright,expect
 from tool_roundtrip_provider import MARKER,CALL_ID,ANSWER
+from saved_chat_acceptance import call, login
 
 def main():
+    admin = login("admin@example.test")
+    original = call("/api/config", admin).get("ui", {}).get("visibility") or {}
+    route = "/api/v1/configs/interface/visibility"
+    call(route, admin, {"visibility": {**original, "chat.single_model_selector": False}})
+    try:
+        exercise_browser()
+    finally:
+        call(route, admin, {"visibility": original})
+
+
+def exercise_browser():
     with sync_playwright() as p:
         browser=p.chromium.launch(headless=True)
         context=browser.new_context(locale="en-US",viewport={"width":1280,"height":900})
@@ -19,17 +31,38 @@ def main():
         page.locator('button[type="submit"]').click()
         controls=page.get_by_role("button",name="Model controls",exact=True)
         expect(controls).to_be_visible(timeout=60000)
-        controls.click()
+        pinned=page.locator('[data-model-control="thinking"]')
+        try:
+            expect(pinned).to_be_visible(timeout=60000)
+        except AssertionError:
+            # Print only synthetic fixture's public UI metadata and DOM; no
+            # credentials, privileged settings or real chat content.
+            fixture=next(m for m in call("/api/models",login("user@example.test"))["data"]
+                         if m["id"]=="tethys-ci-model")
+            print("composer fixture controls:",fixture.get("info",{}).get("params",{}).get("model_controls"))
+            print("composer fixture visible text:",page.locator("body").inner_text()[-2000:])
+            raise
+        selector=page.locator("[data-composer-model-selector]")
+        expect(selector).to_have_count(1)
+        expect(selector).to_be_hidden()
+        pinned.click()
         slider=page.get_by_role("slider",name="Thinking")
         expect(slider).to_be_visible()
         expect(slider).to_have_attribute("max","3")
         slider.focus();slider.press("End")
-        expect(slider).to_have_attribute("aria-valuetext","XHigh")
+        expect(slider).to_have_attribute("aria-valuetext","High")
         expect(slider).to_be_enabled(timeout=15000)
+        page.keyboard.press("Escape")
+        expect(pinned).to_have_text("High")
+        task=page.locator('[data-model-control="task_mode"]')
+        expect(task).to_be_visible()
+        task.click()
+        page.get_by_role("menuitemradio",name="Text",exact=True).click()
+        expect(task).to_have_text("Text")
         page.keyboard.press("Escape")
         editor=page.locator('[contenteditable="true"][role="textbox"]').first
         expect(editor).to_be_visible()
-        editor.fill("TETHYS_CONTROL_FIXTURE:xhigh")
+        editor.fill("TETHYS_CONTROL_FIXTURE:high:text")
         page.get_by_role("button",name="Send message",exact=True).click()
         expect(page.get_by_text("Control fixture accepted.",exact=True)).to_be_visible(timeout=90000)
         # Fresh page with the same authenticated context, not a reload of the prior chat.

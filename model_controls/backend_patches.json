@@ -1,0 +1,64 @@
+{
+  "backend/open_webui/models/models.py": [
+    [
+      "    params: dict[str, JsonValue]\n",
+      "    params: dict[str, JsonValue]\n    developer_hint: str | None = Field(default=None, max_length=8000, exclude_if=lambda value: not value)\n    composer_text: str | None = Field(default=None, max_length=80, exclude_if=lambda value: not value)\n    composer_icon: Literal['knobs', 'bolt', 'sparkles', 'code', 'pencil', 'book', 'globe', 'check', 'wrench', 'chat'] | None = Field(default=None, exclude_if=lambda value: value is None)\n",
+      1
+    ],
+    [
+      "    options: dict[ModelControlKey, ModelControlOption] = Field(min_length=1)\n",
+      "    options: dict[ModelControlKey, ModelControlOption] = Field(min_length=1)\n    composer: Literal['text', 'icon', 'both'] | None = Field(default=None, exclude_if=lambda value: value is None)\n    refresh_after_tokens: int = Field(default=0, ge=0, le=10000000, exclude_if=lambda value: value == 0)\n",
+      1
+    ]
+  ],
+  "backend/open_webui/main.py": [
+    [
+      "    app.state.main_loop = asyncio.get_running_loop()\n",
+      "    app.state.main_loop = asyncio.get_running_loop()\n    from open_webui.utils.tethys_control_store import init_store\n    await init_store()\n",
+      1
+    ],
+    [
+      "                form_data['params'] = apply_model_controls(\n                    copy.deepcopy(form_data.get('params') or {}),\n                    controls,\n                    model_controls.get(form_data['model'], {}),\n                )\n",
+      "                from open_webui.utils.tethys_control_store import prepare_control_run\n                form_data['params'] = await prepare_control_run(\n                    copy.deepcopy(form_data.get('params') or {}),\n                    controls,\n                    model_controls.get(form_data['model'], {}),\n                    metadata, form_data['model'], model,\n                )\n",
+      1
+    ]
+  ],
+  "backend/open_webui/utils/middleware.py": [
+    [
+      "        if db_messages:\n            # Continue: frontend sends assistant_message_id when continuing\n",
+      "        if db_messages:\n            from open_webui.utils.tethys_control_store import prepare_history as prepare_control_history\n            await prepare_control_history(metadata, db_messages)\n            # Continue: frontend sends assistant_message_id when continuing\n",
+      1
+    ],
+    [
+      "                                if compacted:\n                                    if user_prompt is not None and user_prompt not in messages:\n",
+      "                                if compacted:\n                                    metadata['context_summary'] = context_summary\n                                    if user_prompt is not None and user_prompt not in messages:\n",
+      1
+    ]
+  ],
+  "backend/open_webui/utils/context_compaction.py": [
+    [
+      "        **(request.state.metadata if hasattr(request.state, 'metadata') else {}),\n        'task': 'context_compaction',",
+      "        **(request.state.metadata if hasattr(request.state, 'metadata') else {}),\n        **((form_data or {}).get('metadata') or {}),\n        'task': 'context_compaction',",
+      1
+    ]
+  ],
+  "backend/open_webui/routers/openai.py": [
+    [
+      "    is_responses = api_config.get('api_type') == 'responses'\n",
+      "    is_responses = api_config.get('api_type') == 'responses'\n    from open_webui.utils.tethys_control_store import provider_payload as control_provider_payload\n    try:\n        payload = await control_provider_payload(\n            payload, metadata, form_data.get('model'),\n            supported=not (\n                is_responses or tether_model is not None or api_config.get('azure')\n                or api_config.get('provider') == 'azure' or model.get('pipeline')\n                or 'api.openai.com' in url\n            ),\n        )\n    except ValueError as exc:\n        raise HTTPException(status_code=400, detail=str(exc)) from None\n",
+      1
+    ]
+  ],
+  "backend/open_webui/utils/models.py": [
+    [
+      "for field in ('label', 'description', 'default', 'display')",
+      "for field in ('label', 'description', 'default', 'display', 'composer')",
+      1
+    ],
+    [
+      "                    'options': {key: {'label': option['label']} for key, option in control['options'].items()},",
+      "                    'options': {\n                        key: {\n                            field: option[field]\n                            for field in ('label', 'composer_text', 'composer_icon')\n                            if field in option\n                        }\n                        for key, option in control['options'].items()\n                    },",
+      1
+    ]
+  ]
+}
