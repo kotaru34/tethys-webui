@@ -40,13 +40,14 @@ def main():
                          chat_id=first["chat_id"], parent_id=first["message_id"])
         check("unknown")
         check("invalid")
+        check("invalid-batch")
         check("legacy")
         call(PATH, admin, {**configured, "TOOL_SEARCH_LIST_TOOLS": False,
                           "TOOL_SEARCH_TETHYS_INCLUDE_DESCRIPTIONS": False})
         check("catalog")
     finally:
         call(PATH, admin, original)
-    print("PASS exact schema lookup, object dispatch, malformed/legacy params, stable payload prefix, no-progress and catalog settings")
+    print("PASS exact schema lookup, object dispatch, precise malformed batch/legacy params, stable payload prefix, no-progress and catalog settings")
 
 
 if __name__ == "__main__":

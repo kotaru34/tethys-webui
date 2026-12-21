@@ -98,8 +98,22 @@ def handle(payload, chunk):
                 return invoke("bad-params", "call_tool", {"calls": [
                     {"tool_name": "get_current_timestamp", "params": '{"unused":"missing brace"'}
                 ]})
-            assert "Invalid params: pass an ordinary JSON object" in result("bad-params")
+            assert "calls[0] (call 1).params: invalid JSON at line 1, column" in result("bad-params")
+            assert "Other calls in the batch may still execute" in result("bad-params")
             assert "The target tool was not executed" in result("bad-params")
+            return reply(ANSWER)
+        if mode == "invalid-batch":
+            if result("bad-shape") is None:
+                return invoke("bad-shape", "call_tool", {"calls": [
+                    {"tool_name": "get_current_timestamp", "params": {}},
+                    {"params": {}},
+                    {"tool_name": "get_current_timestamp"},
+                ]})
+            error = result("bad-shape")
+            assert "calls[1] (call 2): missing field(s): tool_name" in error
+            assert "calls[2] (call 3): missing field(s): params" in error
+            assert "No calls in this batch were executed" in error
+            assert "key order does not matter" in error
             return reply(ANSWER)
         if mode == "legacy":
             if result("legacy-execute") is None:

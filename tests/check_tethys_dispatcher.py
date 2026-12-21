@@ -30,7 +30,7 @@ async def main(root):
                  make_instruction=tethys.make_instruction, get_tool_schemas=tethys.get_tool_schemas,
                  add_or_update_system_message=lambda text, messages, **kw: [*messages, {"content": text}])
     functions(utils / "tool_calling.py", ["parse_arguments", "_check_json_value"], scope)
-    functions(utils / "tool_search.py", ["apply_tool_search", "split_tool_call_batches", "resolve_tool_call"], scope)
+    functions(utils / "tool_search.py", ["apply_tool_search", "_dispatch_fields", "_dispatch_parse", "split_tool_call_batches", "resolve_tool_call"], scope)
 
     class Config:
         engine = "tethys"
@@ -109,14 +109,44 @@ async def main(root):
 
     for bad in (json.dumps(args)[:-1], [], None):
         item, error = invoke(bad)
-        assert "Invalid params" in error and "not executed" in error
+        assert "calls[0] (call 1).params" in error and "not executed" in error
+        assert "Other calls in the batch may still execute" in error
+        if isinstance(bad, str):
+            assert "invalid JSON at line 1, column" in error and "Input ended before the JSON was complete" in error
         assert item["function"]["name"] == "call_tool"
+    # Reversed keys are valid. Incomplete objects are not.
+    reversed_entry, = batch([{"params": args, "tool_name": "terminal"}])
+    assert not scope["resolve_tool_call"](reversed_entry, owner)
+    assert json.loads(reversed_entry["function"]["arguments"]) == args
+
+    def reject(payload, *expected, raw=False):
+        item, = scope["split_tool_call_batches"]([{"id": "test", "function": {
+            "name": "call_tool", "arguments": payload if raw else json.dumps(payload)
+        }}], owner)
+        assert item["function"]["name"] == "call_tool" and "provider_batch" not in item
+        error = item["execution_error"]
+        assert "No calls in this batch were executed." in error
+        for message in expected:
+            assert message in error, error
+
+    reject({"calls": [{"tool_name": "terminal", "params": {}}, {"params": {}}, {"tool_name": "terminal"}]},
+           "calls[1] (call 2): missing field(s): tool_name", "calls[2] (call 3): missing field(s): params",
+           "key order does not matter")
+    reject({"calls": [{"tool_name": "terminal", "params": {}, "unexpected": "SECRET_VALUE"}]},
+           "calls[0] (call 1): unexpected field(s): 'unexpected'")
+    reject({"calls": [{"tool_name": "terminal", "params": {}}], "tool_name": "terminal"},
+           "call_tool top level: unexpected field(s): 'tool_name'")
+    reject({"calls": []}, "calls: array is empty")
+    reject({"calls": {}}, "calls: expected an array")
+    reject({"calls": ["terminal"]}, "calls[0] (call 1): expected an object")
+    reject('{"calls":[', "call_tool arguments: invalid JSON at line 1, column", raw=True)
+
     for name in ("missing", "call_tool", "get_tool_schemas"):
         item, error = invoke({}, name)
         assert error and item["function"]["name"] == "call_tool"
     item, error = invoke(args, registry_=community)
     assert error and item["function"]["name"] == "call_tool"
-    print("PASS composed dispatcher: object schemas, exact quoted commands, batches, legacy replay, malformed args, admin visibility and registry ACL")
+    print("PASS composed dispatcher: object schemas, exact quoted commands, precise batch/JSON diagnostics, legacy replay, admin visibility and registry ACL")
 
 
 if __name__ == "__main__":
