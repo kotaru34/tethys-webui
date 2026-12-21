@@ -66,8 +66,13 @@ def handle(payload, chunk):
             names = {t.get("function", {}).get("name") for t in tools}
             assert {"get_tool_schemas", "call_tool"} <= names, "schema tools missing"
             assert "search_tools" not in names and "get_current_timestamp" not in names
+            dispatcher = next(t["function"] for t in tools if t.get("function", {}).get("name") == "call_tool")
+            assert dispatcher.get("strict") is not True
+            params = dispatcher["parameters"]["properties"]["calls"]["items"]["properties"]["params"]
+            assert params["type"] == "object", "nested JSON string advertised"
         system = "\n".join(str(m.get("content", "")) for m in messages if m.get("role") == "system")
         assert "SCHEMA_FIXTURE_INSTRUCTION" in system, "custom instructions missing"
+        assert "Never encode params as a string" in system, "wire format instruction missing"
         if mode == "catalog":
             assert "Deferred tools:\n" not in system
             if result("catalog-1") is None:
@@ -88,6 +93,21 @@ def handle(payload, chunk):
                 assert value["tools"] == [] and value["unknown"] == [name]
             assert finishing, "no-progress guard did not stop"
             return reply(ANSWER)
+        if mode == "invalid":
+            if result("bad-params") is None:
+                return invoke("bad-params", "call_tool", {"calls": [
+                    {"tool_name": "get_current_timestamp", "params": '{"unused":"missing brace"'}
+                ]})
+            assert "Invalid params: pass an ordinary JSON object" in result("bad-params")
+            assert "The target tool was not executed" in result("bad-params")
+            return reply(ANSWER)
+        if mode == "legacy":
+            if result("legacy-execute") is None:
+                return invoke("legacy-execute", "call_tool", {"calls": [
+                    {"tool_name": "get_current_timestamp", "params": "{}"}
+                ]})
+            assert "current_timestamp" in result("legacy-execute")
+            return reply(ANSWER)
         assert mode == "normal"
         if result("schema-1") is None:
             return load("schema-1", ["get_current_timestamp"])
@@ -100,7 +120,7 @@ def handle(payload, chunk):
         if result("execute-1") is None:
             assert not finishing
             return invoke("execute-1", "call_tool", {"calls": [
-                {"tool_name": "get_current_timestamp", "params": "{}"}
+                {"tool_name": "get_current_timestamp", "params": {}}
             ]})
         assert "current_timestamp" in result("execute-1"), "timestamp tool did not execute"
         completed[marker] = (messages, tools)

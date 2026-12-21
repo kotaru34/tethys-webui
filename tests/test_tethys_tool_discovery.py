@@ -1,7 +1,7 @@
 import json
 import unittest
 from tool_discovery.tethys import (
-    DEFAULT_PROMPT, SCHEMA_TOOL_NAME, build_catalog, encode,
+    CALL_FORMAT, DEFAULT_PROMPT, SCHEMA_TOOL_NAME, build_catalog, encode,
     known_context, make_instruction, next_no_progress, schema_key, schema_result,
 )
 
@@ -30,6 +30,9 @@ class TethysDiscoveryTests(unittest.TestCase):
         self.assertIn(self.catalog, make_instruction("custom", self.catalog, True))
         self.assertNotIn(self.catalog, make_instruction("custom", self.catalog, False))
         self.assertIn("custom", make_instruction("custom", self.catalog, False))
+        self.assertIn(CALL_FORMAT, make_instruction("old params instructions", self.catalog, False))
+        self.assertIn('"params":{"query":"example"}', DEFAULT_PROMPT)
+        self.assertNotIn('"params":"{}"', DEFAULT_PROMPT)
 
     def test_exact_lookup_and_batch(self):
         self.assertEqual(self.result(["alpha", "alpha", "beta"])["tools"],

@@ -10,7 +10,13 @@ Tethys is an opt-in Tool Search Engine. Existing BM25, Embeddings, Decisions and
 
 The loader returns complete definitions, uses the existing global tool-output character limit, and reports unknown names explicitly. Deduplication uses the actual prepared Chat Completions messages, pairs results with their tool call IDs, and compares schema fingerprints. Earlier messages and tool results are never rewritten. Compaction, branching, changed definitions, and missing/truncated results naturally permit a reload. Old BM25 results and provider-held state without the actual schema in the payload are not assumed to be available.
 
-Administrator schema calls are visible; Community transport projection remains unchanged. Deferred execution uses the existing call_tool dispatcher and its normal validation, approvals and authorization.
+Administrator schema calls are visible; Community transport projection remains unchanged. Deferred execution uses the existing call_tool dispatcher and its normal validation, approvals and authorization. Tethys advertises `params` as a normal object, not a JSON-encoded string. For example:
+
+```json
+{"calls":[{"tool_name":"terminal","params":{"command":"hostname"}}]}
+```
+
+Use `{}` for a tool with no arguments. Multiple independent calls can share the array. Only available tools may be dispatched; the target schema, approvals and ACL are unchanged. Valid legacy JSON-string arguments still resolve for replay, but malformed strings are rejected without executing. Unresolved dispatcher failures are visible to admins, while Community presentation is unchanged. The fixed format instruction is appended to custom schema prompts to avoid stale format advice. Other search engines retain their original schema.
 
 Switching engines or changing the catalog/prompt intentionally changes the system prefix on subsequent requests. The discovery loop itself does not mutate prior messages or the provider tools array. The existing upstream final-answer continuation changes tool_choice and appends a final instruction when the no-progress guard triggers; actual NInfer cache behavior must be measured.
 

@@ -73,6 +73,31 @@
       "        if name in {SEARCH_TOOL_NAME, CALL_TOOL_NAME}:\n",
       "        if name == SCHEMA_TOOL_NAME and tools.get(name, {}).get('tool_id') == f'builtin:{SCHEMA_TOOL_NAME}':\n            raise ValueError('Call get_tool_schemas directly to load definitions.')\n        if name in {SEARCH_TOOL_NAME, CALL_TOOL_NAME}:\n",
       1
+    ],
+    [
+      "    tools_dict[CALL_TOOL_NAME] = {\n        'tool_id': f'builtin:{CALL_TOOL_NAME}',\n        'hidden': True,\n",
+      "    tools_dict[CALL_TOOL_NAME] = {\n        'tool_id': f'builtin:{CALL_TOOL_NAME}',\n        # Show unresolved/failed dispatch calls to administrators, not Community users.\n        'hidden': not (tethys and (extra_params or {}).get('__user__', {}).get('role') == 'admin'),\n",
+      1
+    ],
+    [
+      "                'tool name and a JSON object string of arguments matching its definition. Use \"{}\" for no '\n                'arguments. Calls keep individual approvals and results; execution is not atomic.'\n",
+      "                + ('tool name and params as a JSON object matching its definition (never a string). Use {} for no '\n                   'arguments. ' if tethys else 'tool name and a JSON object string of arguments matching its definition. '\n                   'Use \"{}\" for no arguments. ')\n                + 'Calls keep individual approvals and results; execution is not atomic.'\n",
+      1
+    ],
+    [
+      "            'strict': True,\n            'parameters': {\n                'type': 'object',\n                'properties': {\n                    'calls': {\n",
+      "            # A dynamic argument object cannot enumerate every deferred tool's keys in strict mode.\n            'strict': not tethys,\n            'parameters': {\n                'type': 'object',\n                'properties': {\n                    'calls': {\n",
+      1
+    ],
+    [
+      "                                'params': {'type': 'string', 'description': 'JSON-encoded object of arguments.'},\n",
+      "                                'params': (\n                                    {'type': 'object', 'additionalProperties': True,\n                                     'description': 'Arguments as an ordinary JSON object. Use {} if none.'}\n                                    if tethys else\n                                    {'type': 'string', 'description': 'JSON-encoded object of arguments.'}\n                                ),\n",
+      1
+    ],
+    [
+      "        params = parse_arguments(arguments['params'])\n        if not isinstance(params, dict):\n            raise ValueError('params must decode to a JSON object.')\n",
+      "        try:\n            # parse_arguments already accepts dictionaries; keep valid legacy strings for replay.\n            params = parse_arguments(arguments['params'])\n        except (TypeError, ValueError) as error:\n            if tools[CALL_TOOL_NAME].get('spec', {}).get('strict') is False:\n                raise ValueError('Invalid params: pass an ordinary JSON object, not a quoted JSON string. '\n                                 'The target tool was not executed.') from error\n            raise\n        if not isinstance(params, dict):\n            raise ValueError('params must decode to a JSON object.')\n",
+      1
     ]
   ],
   "backend/open_webui/utils/middleware.py": [
