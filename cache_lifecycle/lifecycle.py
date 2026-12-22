@@ -97,7 +97,9 @@ def eligible_url(url):
             return False
         if url in allowed:
             return True
-        if parts.hostname == 'localhost':
+        # Docker Desktop / host-gateway is the explicitly configured local host.
+        # The capability handshake still has to identify NInfer before using it.
+        if parts.hostname in ('localhost', 'host.docker.internal'):
             return True
         addr = ipaddress.ip_address(parts.hostname)
         networks = ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '127.0.0.0/8',

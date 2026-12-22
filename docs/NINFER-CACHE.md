@@ -4,7 +4,7 @@ The last overlay hooks the actual native Chat Completions provider call (includi
 tool follow-ups) and the committed chat/message mutations, retaining all other
 Tethys overlays. Use a NInfer server with the session invalidation API.
 
-- Local IP-literal OpenAI-compatible provider URLs are automatically detected
+- Local IP-literal, localhost and Docker host-gateway (host.docker.internal) OpenAI-compatible provider URLs are automatically detected
   through the authenticated `GET /v1/context-cache/capabilities` API. For a
   DNS/service-name provider explicitly set
   `TETHYS_NINFER_CACHE_URLS=http://ninfer:8080/v1` (comma-separated exact configured

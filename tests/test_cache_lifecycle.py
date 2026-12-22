@@ -80,6 +80,8 @@ class TestLedger(unittest.IsolatedAsyncioTestCase):
 
     def test_explicit_and_local_only(self):
         self.assertTrue(m.eligible_url('http://172.17.0.1:8080/v1'))
+        self.assertTrue(m.eligible_url('http://host.docker.internal:8080/v1'))
+        self.assertFalse(m.eligible_url('http://host.docker.internal.example.com:8080/v1'))
         self.assertFalse(m.eligible_url('https://api.openai.com/v1'))
         self.assertFalse(m.eligible_url('http://169.254.169.254/v1'))
         with patch.dict(os.environ, {'TETHYS_NINFER_CACHE_URLS':'http://ninfer:8080/v1'}):
