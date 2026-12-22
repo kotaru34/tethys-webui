@@ -42,13 +42,14 @@ def main():
         check("invalid")
         check("invalid-batch")
         check("recovery")
+        check("wrapped-schema")
         check("legacy")
         call(PATH, admin, {**configured, "TOOL_SEARCH_LIST_TOOLS": False,
                           "TOOL_SEARCH_TETHYS_INCLUDE_DESCRIPTIONS": False})
         check("catalog")
     finally:
         call(PATH, admin, original)
-    print("PASS exact schema lookup, object dispatch, structural recovery, precise malformed batch/legacy params, stable payload prefix, no-progress and catalog settings")
+    print("PASS exact schema lookup, object dispatch, structural recovery, wrapped schema lookup and deduplication, precise malformed batch/legacy params, stable payload prefix, no-progress and catalog settings")
 
 
 if __name__ == "__main__":

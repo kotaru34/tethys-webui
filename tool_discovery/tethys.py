@@ -65,16 +65,35 @@ def candidates_for(metadata):
     }
 
 
-def decode_result(content):
+def _decode_object(content):
     if isinstance(content, list):
         if not all(isinstance(part, dict) and part.get("type") in ("text", "input_text") for part in content):
             return {}
         content = "".join(str(part.get("text", "")) for part in content)
     try:
         value = json.loads(content)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, RecursionError):
         return {}
-    return value if isinstance(value, dict) and value.get("protocol") == PROTOCOL else {}
+    return value if isinstance(value, dict) else {}
+
+
+def decode_result(content):
+    value = _decode_object(content)
+    return value if value.get("protocol") == PROTOCOL else {}
+
+
+def schema_results(content, wrapped):
+    """Read actual schema-tool results, including the native dispatcher batch envelope."""
+    if not wrapped:
+        yield decode_result(content)
+        return
+    entries = _decode_object(content).get("results")
+    if not isinstance(entries, list):
+        return
+    for entry in entries:
+        if (isinstance(entry, dict) and entry.get("tool_name") == SCHEMA_TOOL_NAME
+                and entry.get("status") == "completed"):
+            yield decode_result(entry.get("output"))
 
 
 def known_context(messages, candidates, catalog):
@@ -83,7 +102,7 @@ def known_context(messages, candidates, catalog):
     A summary or truncated result is not proof of schema availability. No global
     state, no chat-wide set, and no mutation of earlier messages.
     """
-    calls = set()
+    calls = {}
     known = {}
     catalog_seen = False
     for message in messages or []:
@@ -91,18 +110,21 @@ def known_context(messages, candidates, catalog):
             continue
         if message.get("role") == "assistant":
             for call in message.get("tool_calls") or []:
-                if isinstance(call, dict) and isinstance(call.get("function"), dict) and call["function"].get("name") == SCHEMA_TOOL_NAME and isinstance(call.get("id"), str):
-                    calls.add(call["id"])
-        elif message.get("role") == "tool" and isinstance(message.get("tool_call_id"), str) and message["tool_call_id"] in calls:
-            result = decode_result(message.get("content"))
-            if result.get("catalog") == catalog:
-                catalog_seen = True
-            for spec in result.get("tools") or [] if isinstance(result.get("tools"), list) else []:
-                if not isinstance(spec, dict):
+                if not isinstance(call, dict) or not isinstance(call.get("function"), dict) or not isinstance(call.get("id"), str):
                     continue
-                name = spec.get("name")
-                if isinstance(name, str) and name in candidates and schema_key(spec) == schema_key(candidates[name]):
-                    known[name] = schema_key(spec)
+                name = call["function"].get("name")
+                if name in (SCHEMA_TOOL_NAME, "call_tool"):
+                    calls[call["id"]] = name == "call_tool"
+        elif message.get("role") == "tool" and isinstance(message.get("tool_call_id"), str) and message["tool_call_id"] in calls:
+            for result in schema_results(message.get("content"), calls[message["tool_call_id"]]):
+                if result.get("catalog") == catalog:
+                    catalog_seen = True
+                for spec in result.get("tools") or [] if isinstance(result.get("tools"), list) else []:
+                    if not isinstance(spec, dict):
+                        continue
+                    name = spec.get("name")
+                    if isinstance(name, str) and name in candidates and schema_key(spec) == schema_key(candidates[name]):
+                        known[name] = schema_key(spec)
     return known, catalog_seen
 
 
