@@ -37,7 +37,7 @@ async def main(root):
     calling.normalize_arguments = scope["normalize_arguments"]
     sys.modules[calling.__name__] = calling
     functions(utils / "tool_search.py", ["apply_tool_search", "_dispatch_fields", "_dispatch_parse",
-              "_dispatch_json_pairs", "_dispatch_json_load", "_dispatch_trailing_commas", "_dispatch_json_hint",
+              "_dispatch_json_pairs", "_dispatch_json_load", "_dispatch_repair_structure", "_dispatch_json_hint",
               "_dispatch_read", "_dispatch_aliases", "_dispatch_params_hint", "_dispatch_entries", "_dispatch_schema_errors",
               "split_tool_call_batches", "resolve_tool_call"], scope)
 
@@ -83,6 +83,10 @@ async def main(root):
     owner["terminal"]["spec"]["parameters"] = {
         "type": "object", "properties": {"command": {"type": "string"}, "sudo": {"type": "boolean"}},
         "required": ["command"], "additionalProperties": False,
+    }
+    owner["get_tool_schemas"]["spec"]["parameters"] = {
+        "type": "object", "properties": {"names": {"type": "array", "items": {"type": "string"}}},
+        "required": ["names"], "additionalProperties": False,
     }
     for registry_, expected_type, hidden, strict in [
         (owner, "object", False, False), (community, "object", True, False),
@@ -186,11 +190,39 @@ async def main(root):
         command_args = {"command": exact, "sudo": False}
         entry_text = json.dumps({"tool_name": "terminal", "params": command_args}, ensure_ascii=False)
         for raw in ('{"calls":[' + entry_text + ',],}', json.dumps('{"calls":[' + entry_text + ']}'),
-                    chr(96)*3 + "json" + chr(10) + entry_text + chr(10) + chr(96)*3):
+                    chr(96)*3 + "json" + chr(10) + entry_text + chr(10) + chr(96)*3,
+                    '{"calls":[' + entry_text[:-1] + ']}',
+                    json.dumps({"calls": "[" + entry_text[:-1] + "]"})):
             item, = raw_batch(raw)
             assert not item.get("execution_error"), item
             assert not scope["resolve_tool_call"](item, owner)
             assert json.loads(item["function"]["arguments"]) == command_args
+
+    # Reproduce the exact nested calls-string bug from the UI.
+    for command in ("cd ~/tethys-search-dev-c013 2>/dev/null && pwd && git rev-parse --short HEAD && git branch --show-current",
+                    "pwd; ls /mnt/uploads"):
+        malformed = '[{"tool_name": "terminal", "params": {"command": ' + json.dumps(command) + '}]'
+        item, = raw_batch(json.dumps({"calls": malformed}))
+        assert not item.get("execution_error"), item
+        assert not scope["resolve_tool_call"](item, owner)
+        assert json.loads(item["function"]["arguments"]) == {"command": command}
+
+    # Nested array closure is also recoverable with an explicit enclosing brace.
+    item, = raw_batch('{"calls":[{"tool_name":"get_tool_schemas","params":{"names":["terminal"}}]}')
+    assert not item.get("execution_error"), item
+    assert not scope["resolve_tool_call"](item, owner)
+    assert item["function"]["name"] == "get_tool_schemas"
+    assert json.loads(item["function"]["arguments"]) == {"names": ["terminal"]}
+
+    # No guessing missing string content, dangling EOF, or an unmatched extra closer.
+    reject('{"calls":[{"tool_name":"terminal","params":{"command":"abc', "Close the string", raw=True)
+    reject('{"calls":[{"tool_name":"terminal","params":{"command":"abc"}', "invalid JSON", raw=True)
+    reject('{"calls":[{"tool_name":"terminal","params":{"command":"abc"]}}]}', "Unexpected closing delimiter", raw=True)
+    reject('{"calls":[{"tool_name":"terminal","params":{"command":"a","command":"b"}]}',
+           "duplicate JSON field", raw=True)
+    incomplete = {"id": "test", "function": {"name": "call_tool", "arguments": '{"calls":[{"tool_name":"terminal","params":{"command":"abc"}]}'},
+                  "execution_error": "Incomplete provider response"}
+    assert scope["split_tool_call_batches"]([incomplete], owner) == [incomplete]
 
     # Explicit Python literals remain supported; broken JSON escapes are not guessed.
     raw = repr({"calls": [entry]})
@@ -238,12 +270,35 @@ async def main(root):
     item, = raw_batch(json.dumps({"calls": {"tool_name": "other", "params": {}}}), legacy)
     assert "execution_error" in item
 
-    for name in ("missing", "call_tool", "get_tool_schemas"):
+    for name in ("missing", "call_tool"):
         item, error = invoke({}, name)
         assert error and item["function"]["name"] == "call_tool"
+    for params in ({"names": ["terminal"]}, '{"names":["terminal"]}'):
+        item, error = invoke(params, "get_tool_schemas")
+        assert not error and item["function"]["name"] == "get_tool_schemas"
+        assert json.loads(item["function"]["arguments"]) == {"names": ["terminal"]}
+    item, error = invoke({"names": ["other"]}, "get_tool_schemas", legacy)
+    assert error and item["function"]["name"] == "call_tool"
+    # Real upstream provider replay groups the resolved schema result under the
+    # original call_tool ID; schema discovery must recognize that envelope.
+    functions(utils / "misc.py", ["merge_tool_call_batches"], scope)
+    item, error = invoke({"names": ["terminal"]}, "get_tool_schemas")
+    assert not error
+    candidates = {"terminal": owner["terminal"]["spec"]}
+    catalog = tethys.build_catalog(candidates)
+    schema_output = tethys.schema_result(["terminal"], candidates, {"catalog": catalog, "list_tools": True, "max_batch": 5})
+    resolved = {"type": "function_call", "call_id": item["id"], "id": item["id"],
+                **item["function"], "provider_batch": item["provider_batch"]}
+    output = {"type": "function_call_output", "call_id": item["id"], "status": "completed",
+              "output": [{"type": "input_text", "text": schema_output}]}
+    replay = scope["merge_tool_call_batches"]([resolved, output])
+    assert replay[0]["name"] == "call_tool" and replay[0]["arguments"] == item["provider_batch"]["function"]["arguments"]
+    messages = [{"role": "assistant", "tool_calls": [{"id": item["id"], "function": {"name": replay[0]["name"], "arguments": replay[0]["arguments"]}}]},
+                {"role": "tool", "tool_call_id": item["id"], "content": replay[1]["output"][0]["text"]}]
+    assert tethys.known_context(messages, candidates, catalog)[0] == {"terminal": tethys.schema_key(candidates["terminal"])}
     item, error = invoke(args, registry_=community)
     assert error and item["function"]["name"] == "call_tool"
-    print("PASS composed dispatcher: object schemas, exact quoted commands, structural recovery, exact payload preservation, schema diagnostics, legacy replay, admin visibility and registry ACL")
+    print("PASS composed dispatcher: object schemas, exact quoted commands, structural recovery, anchored missing closers, schema routing and replay, exact payload preservation, schema diagnostics, legacy replay, admin visibility and registry ACL")
 
 
 if __name__ == "__main__":

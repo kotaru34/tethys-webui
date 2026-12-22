@@ -66,6 +66,29 @@ class TethysDiscoveryTests(unittest.TestCase):
         messages[1]["content"] = encode(payload)[:-5]
         self.assertEqual(known_context(messages, self.candidates, self.catalog)[0], {})
 
+    def test_wrapped_schema_history(self):
+        def entry(name, status, payload):
+            return {"tool_name": name, "status": status, "output": [{"type": "input_text", "text": encode(payload)}]}
+        payload = self.result(["alpha"])
+        catalog = self.result([], list_tools=False)
+        messages = [
+            {"role": "assistant", "tool_calls": [{"id": "batch", "function": {"name": "call_tool"}}]},
+            {"role": "tool", "tool_call_id": "batch", "content": encode({"results": [
+                entry(SCHEMA_TOOL_NAME, "completed", payload),
+                entry(SCHEMA_TOOL_NAME, "completed", catalog),
+                entry("other_tool", "completed", self.result(["beta"])),
+                entry(SCHEMA_TOOL_NAME, "failed", self.result(["beta"])),
+            ]})},
+        ]
+        before = encode(messages)
+        self.assertEqual(known_context(messages, self.candidates, self.catalog),
+                         ({"alpha": schema_key(self.candidates["alpha"])}, True))
+        self.assertEqual(encode(messages), before)
+        self.assertEqual(known_context(messages[1:], self.candidates, self.catalog), ({}, False))
+        self.assertEqual(known_context(messages, {"alpha": spec("alpha", "changed")}, self.catalog)[0], {})
+        messages[1]["content"] = messages[1]["content"][:-1]
+        self.assertEqual(known_context(messages, self.candidates, self.catalog), ({}, False))
+
     def test_output_budget_keeps_complete_json(self):
         candidates = {"alpha": spec("alpha", "a" * 4000), "beta": spec("beta")}
         result = json.loads(schema_result(["alpha", "beta"], candidates, self.policy, 500))

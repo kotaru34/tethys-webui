@@ -121,12 +121,31 @@ def handle(payload, chunk):
                 {"calls": {"name": "get_current_timestamp", "arguments": {}}},
                 {"calls": [{"params": {}}, {"tool_name": "get_current_timestamp"}]},
                 {"calls": [{"params": {}}], "tool_name": "get_current_timestamp"},
+                {"calls": '[{"tool_name":"get_current_timestamp","params":{}]'},
+                {"calls": '[{"tool_name":"get_current_timestamp","params":{}} , {"tool_name":"get_current_timestamp","params":{}]'},
             ]
             for index, args in enumerate(examples):
                 cid = f"recover-{index}"
                 if result(cid) is None:
                     return invoke(cid, "call_tool", args)
                 assert "current_timestamp" in result(cid), "recovered call did not execute"
+            return reply(ANSWER)
+        if mode == "wrapped-schema":
+            if result("wrapped-load") is None:
+                # The UI regression: a native schema loader invoked through call_tool.
+                return invoke("wrapped-load", "call_tool", {
+                    "tool_name": "get_tool_schemas", "params": {"names": ["get_current_timestamp"]}
+                })
+            wrapper = json.loads(result("wrapped-load"))
+            entries = wrapper["results"]
+            assert len(entries) == 1 and entries[0]["tool_name"] == "get_tool_schemas"
+            assert entries[0]["status"] == "completed", "wrapped schema lookup did not execute"
+            value = json.loads("".join(part["text"] for part in entries[0]["output"]))
+            assert [spec["name"] for spec in value["tools"]] == ["get_current_timestamp"]
+            if result("wrapped-repeat") is None:
+                return load("wrapped-repeat", ["get_current_timestamp"])
+            repeated = schema("wrapped-repeat")
+            assert repeated["tools"] == [] and repeated["already_loaded"] == ["get_current_timestamp"], "wrapped result not recognized in history"
             return reply(ANSWER)
         if mode == "legacy":
             if result("legacy-execute") is None:
