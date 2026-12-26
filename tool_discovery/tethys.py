@@ -9,7 +9,7 @@ CALL_FORMAT = (
     '{"calls":[{"tool_name":"example_tool","params":{"query":"example"}}]}. '
     'Use an exact tool name from the catalog and its loaded schema. '
     'For no arguments use "params":{}. Never encode params as a string. '
-    'Batch independent calls in the calls array. Wait for dependent results.'
+    'Batch independent calls in the calls array. Wait for dependent results. When Tethys Search returns retry_disposition=stop_unchanged or suppressed, do not repeat it or change privacy profile; use independent evidence or explain the limitation.'
 )
 DEFAULT_PROMPT = (
     "Use tools only when needed to satisfy the user's request. "
@@ -207,11 +207,38 @@ async def get_tool_schemas(names: list[str], __metadata__: dict = None) -> str:
 
 
 def next_no_progress(count, calls, results):
-    """Count only consecutive discovery-only rounds that produce no new schema/catalog."""
-    if not calls or any(call.get("name") != SCHEMA_TOOL_NAME for call in calls):
+    """Count discovery misses and all-suppressed Search rounds, never mixed useful work."""
+    if not calls:
         return 0
+    if any(call.get("name") != SCHEMA_TOOL_NAME for call in calls):
+        names={"search_web","lookup","search_images","search_videos","read_webpage","read_pdf","reverse_image"}
+        def is_search(call):
+            name=call.get("name")
+            return isinstance(name,str) and (name in names or name in {"tethys_search_"+x for x in names})
+        def suppressed(value):
+            return (value.get("failure_protocol")=="tethys-search-failure-v1"
+                    and value.get("retry_disposition")=="suppressed"
+                    and value.get("status")=="unavailable")
+        if len(calls)!=len(results):
+            return 0
+        for call,result in zip(calls,results):
+            value=_decode_object(result.get("content"))
+            if is_search(call):
+                if not suppressed(value):
+                    return 0
+            elif call.get("name")=="call_tool":
+                entries=value.get("results")
+                if not isinstance(entries,list) or not entries or not all(
+                    isinstance(entry,dict) and entry.get("status")=="completed"
+                    and is_search({"name":entry.get("tool_name")})
+                    and suppressed(_decode_object(entry.get("output"))) for entry in entries):
+                    return 0
+            else:
+                return 0
+        return count+1
     for result in results:
         value = decode_result(result.get("content"))
         if value.get("tools") or value.get("catalog"):
             return 0
     return count + 1
+

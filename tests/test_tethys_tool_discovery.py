@@ -102,3 +102,20 @@ class TethysDiscoveryTests(unittest.TestCase):
         self.assertEqual(next_no_progress(2, calls, [{"content": encode(self.result(["alpha"]))}]), 0)
         self.assertEqual(next_no_progress(2, calls, [{"content": encode(self.result([], list_tools=False))}]), 0)
         self.assertEqual(next_no_progress(2, [*calls, {"name": "real_tool"}], []), 0)
+
+
+    def test_suppressed_search_rounds_only(self):
+        failure={"failure_protocol":"tethys-search-failure-v1","retry_disposition":"suppressed","status":"unavailable"}
+        row={"content":encode(failure)}
+        calls=[{"name":"tethys_search_reverse_image"}]
+        self.assertEqual(next_no_progress(1,calls,[row]),2)
+        self.assertEqual(next_no_progress(1,calls,[{"content":[{"type":"text","text":encode(failure)}]}]),2)
+        self.assertEqual(next_no_progress(1,calls,[{"content":encode(dict(failure,retry_disposition="stop_unchanged"))}]),0)
+        self.assertEqual(next_no_progress(1,[*calls,{"name":"other_tool"}],[row,row]),0)
+        self.assertEqual(next_no_progress(1,calls,[{"content":encode({"status":"ok"})}]),0)
+        self.assertEqual(next_no_progress(1,calls,[]),0)
+
+        wrapped={"results":[{"tool_name":"reverse_image","status":"completed","output":[{"type":"input_text","text":encode(failure)}]}]}
+        self.assertEqual(next_no_progress(1,[{"name":"call_tool"}],[{"content":encode(wrapped)}]),2)
+        wrapped["results"].append({"tool_name":"other","status":"completed","output":encode(failure)})
+        self.assertEqual(next_no_progress(1,[{"name":"call_tool"}],[{"content":encode(wrapped)}]),0)

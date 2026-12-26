@@ -138,7 +138,7 @@
     ],
     [
       "                    if any(call.get('status') == 'pending' for call in response_tool_calls):\n",
-      "                    if metadata.get('tethys_tool_search') is not None:\n                        tethys_no_progress = tethys_next_no_progress(tethys_no_progress, response_tool_calls, results)\n                        if tethys_no_progress >= metadata['tethys_tool_search']['no_progress_limit']:\n                            stop_reason = stop_reason or 'Tethys schema discovery made no progress; finish with available tools and results.'\n\n                    if any(call.get('status') == 'pending' for call in response_tool_calls):\n",
+      "                    if metadata.get('tethys_tool_search') is not None:\n                        tethys_no_progress = tethys_next_no_progress(tethys_no_progress, response_tool_calls, results)\n                        if tethys_no_progress >= metadata['tethys_tool_search']['no_progress_limit']:\n                            stop_reason = stop_reason or 'Tethys tool discovery or execution made no progress; finish with available tools and results.'\n\n                    if any(call.get('status') == 'pending' for call in response_tool_calls):\n",
       1
     ],
     [
@@ -190,3 +190,4 @@
     ]
   ]
 }
+
