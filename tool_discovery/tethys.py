@@ -9,7 +9,7 @@ CALL_FORMAT = (
     '{"calls":[{"tool_name":"example_tool","params":{"query":"example"}}]}. '
     'Use an exact tool name from the catalog and its loaded schema. '
     'For no arguments use "params":{}. Never encode params as a string. '
-    'Batch independent calls in the calls array. Wait for dependent results.'
+    'Batch independent calls in the calls array. Wait for dependent results. When Tethys Search returns retry_disposition=stop_unchanged or suppressed, do not repeat it or change privacy profile; use independent evidence or explain the limitation.'
 )
 DEFAULT_PROMPT = (
     "Use tools only when needed to satisfy the user's request. "
@@ -207,11 +207,26 @@ async def get_tool_schemas(names: list[str], __metadata__: dict = None) -> str:
 
 
 def next_no_progress(count, calls, results):
-    """Count only consecutive discovery-only rounds that produce no new schema/catalog."""
-    if not calls or any(call.get("name") != SCHEMA_TOOL_NAME for call in calls):
+    """Count discovery misses and all-suppressed Search rounds, never mixed useful work."""
+    if not calls:
         return 0
+    if any(call.get("name") != SCHEMA_TOOL_NAME for call in calls):
+        names={"search_web","lookup","search_images","search_videos","read_webpage","read_pdf","reverse_image"}
+        def is_search(call):
+            name=call.get("name")
+            return isinstance(name,str) and (name in names or name in {"tethys_search_"+x for x in names})
+        if len(calls)!=len(results) or not all(is_search(c) for c in calls):
+            return 0
+        for result in results:
+            value=_decode_object(result.get("content"))
+            if (value.get("failure_protocol")!="tethys-search-failure-v1"
+                    or value.get("retry_disposition")!="suppressed"
+                    or value.get("status")!="unavailable"):
+                return 0
+        return count+1
     for result in results:
         value = decode_result(result.get("content"))
         if value.get("tools") or value.get("catalog"):
             return 0
     return count + 1
+
