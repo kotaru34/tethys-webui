@@ -215,13 +215,25 @@ def next_no_progress(count, calls, results):
         def is_search(call):
             name=call.get("name")
             return isinstance(name,str) and (name in names or name in {"tethys_search_"+x for x in names})
-        if len(calls)!=len(results) or not all(is_search(c) for c in calls):
+        def suppressed(value):
+            return (value.get("failure_protocol")=="tethys-search-failure-v1"
+                    and value.get("retry_disposition")=="suppressed"
+                    and value.get("status")=="unavailable")
+        if len(calls)!=len(results):
             return 0
-        for result in results:
+        for call,result in zip(calls,results):
             value=_decode_object(result.get("content"))
-            if (value.get("failure_protocol")!="tethys-search-failure-v1"
-                    or value.get("retry_disposition")!="suppressed"
-                    or value.get("status")!="unavailable"):
+            if is_search(call):
+                if not suppressed(value):
+                    return 0
+            elif call.get("name")=="call_tool":
+                entries=value.get("results")
+                if not isinstance(entries,list) or not entries or not all(
+                    isinstance(entry,dict) and entry.get("status")=="completed"
+                    and is_search({"name":entry.get("tool_name")})
+                    and suppressed(_decode_object(entry.get("output"))) for entry in entries):
+                    return 0
+            else:
                 return 0
         return count+1
     for result in results:

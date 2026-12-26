@@ -114,3 +114,8 @@ class TethysDiscoveryTests(unittest.TestCase):
         self.assertEqual(next_no_progress(1,[*calls,{"name":"other_tool"}],[row,row]),0)
         self.assertEqual(next_no_progress(1,calls,[{"content":encode({"status":"ok"})}]),0)
         self.assertEqual(next_no_progress(1,calls,[]),0)
+
+        wrapped={"results":[{"tool_name":"reverse_image","status":"completed","output":[{"type":"input_text","text":encode(failure)}]}]}
+        self.assertEqual(next_no_progress(1,[{"name":"call_tool"}],[{"content":encode(wrapped)}]),2)
+        wrapped["results"].append({"tool_name":"other","status":"completed","output":encode(failure)})
+        self.assertEqual(next_no_progress(1,[{"name":"call_tool"}],[{"content":encode(wrapped)}]),0)
