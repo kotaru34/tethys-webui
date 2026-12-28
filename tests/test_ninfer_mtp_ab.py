@@ -47,6 +47,44 @@ class MtpTrial(unittest.TestCase):
         direct='[Service]\nExecStart=:'+ ' '.join(m['quote_systemd'](s) for s in BASE)
         self.assertEqual(m['unit_args'](direct),BASE)
 
+    def test_config_overlay_cli_precedence_and_no_mutation(self):
+        config={'spec':'none','draft-tokens':3,'mtp-joint-acceptance':True,
+                'mtp-staged-drafts':True,'mtp-constrained':False,
+                'mtp-draft-vocab':'auto','gdn-async-commit':True,
+                'context-store':'/old','context-store-max-gib':24,
+                'ngram-volume':'/original.ngram','ngram-ram-mib':'auto',
+                'allowed-host':['127.0.0.1','localhost'],'prefill-chunk':1024}
+        old=dict(config)
+        args=BASE+['--config','/some/profile.json']
+        target,original,trial,new,effective=m['plan_with_config'](args,config,Path('/run/trial.json'))
+        self.assertEqual(config,old)
+        self.assertEqual(original,Path('/home/kotaru/inference/context-store'))
+        self.assertEqual(new['context-store'],str(trial))
+        self.assertEqual(new['spec'],'none')
+        self.assertEqual(new['allowed-host'],config['allowed-host'])
+        self.assertEqual(new['ngram-volume'],config['ngram-volume'])
+        self.assertNotIn('gdn-async-commit',new)
+        self.assertNotIn('draft-tokens',new)
+        self.assertEqual(m['val'](effective,'--prefill-chunk',True),'4096')
+        self.assertEqual(m['val'](target,'--config'),'/run/trial.json')
+        self.assertEqual(m['val'](target,'--spec'),'none')
+
+    def test_config_only_settings(self):
+        argv=['/bin/ninfer-serve','/model.ninfer','--config','/some/profile.json']
+        cfg={'spec':'mtp','draft-tokens':7,'mtp-draft-vocab':'off','mtp-constrained':True,
+             'mtp-joint-acceptance':True,'mtp-staged-drafts':True,'gdn-async-commit':True,
+             'max-concurrency':2,'prefill-chunk':4096,'prefill-cpu-share':0,
+             'context-store':'/store','context-nvme-mib':65536,'context-store-max-gib':24}
+        target,orig,trial,new,effective=m['plan_with_config'](argv,cfg,Path('/run/trial.json'))
+        self.assertEqual(m['val'](target,'--spec'),'none')
+        self.assertEqual(new['context-store'],'/store.tethys-mtp-ab')
+        self.assertEqual(m['val'](effective,'--context-nvme-mib',True),'65536')
+        self.assertEqual(new['context-nvme-mib'],65536)
+
+    def test_config_rejects_unreviewed_active_speculation(self):
+        with self.assertRaises(RuntimeError):
+            m['plan_with_config'](BASE+['--config','/config'],{'mtp-rows-verify':True},Path('/run/trial.json'))
+
     def test_idle_only(self):
         self.assertTrue(m['idle']({'requests':{'running':0,'admitted':0}}))
         self.assertFalse(m['idle']({'requests':{'running':0,'materializing':1}}))

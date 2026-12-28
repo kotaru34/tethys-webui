@@ -18,6 +18,7 @@ STACK = ('ninfer.service', 'ninfer-nvml-helper.service', 'ninfer-power-proxy.ser
 GUARD = 'tethys-power-guard.timer'
 UNIT = Path('/etc/systemd/system/ninfer.service')
 DROP = Path('/run/systemd/system/ninfer.service.d/99-tethys-mtp-ab.conf')
+TRIAL_CONFIG = DROP.with_suffix('.json')
 RECOVERY = Path('/run/tethys-power-guard/recovery.json')
 GIB = 1024**3
 MIB = 1024**2
@@ -76,29 +77,34 @@ def unit_args(text):
     return shlex.split(lines[0][len('ExecStart=:'):])
 
 
-def val(args, key):
-    require(args.count(key) == 1 and args.index(key)+1 < len(args), 'Missing/duplicate '+key)
-    return args[args.index(key)+1]
+def val(args, key, merged=False):
+    indices = [i for i,a in enumerate(args) if a==key]
+    require(indices and (merged or len(indices)==1) and indices[-1]+1 < len(args), 'Missing/duplicate '+key)
+    return args[indices[-1]+1]
 
 
-def plan(args):
+def plan(args, merged=False):
     """Refuse any unreviewed speculative flags instead of guessing at their grammar."""
-    require(val(args, '--spec') == 'mtp' and val(args, '--draft-tokens') == '7',
+    require(val(args, '--spec', merged) == 'mtp' and val(args, '--draft-tokens', merged) == '7',
             'Expected the reviewed seven-draft MTP profile')
-    require(val(args, '--mtp-draft-vocab') == 'off', 'Unreviewed MTP vocab profile')
+    require(val(args, '--mtp-draft-vocab', merged) == 'off', 'Unreviewed MTP vocab profile')
     for key in SWITCH_FLAGS:
-        require(args.count(key) == 1, 'Expected exactly one '+key)
+        require(args.count(key) >= 1 if merged else args.count(key)==1, 'Expected '+key)
     for k,v in (('--max-concurrency','2'), ('--prefill-chunk','4096'), ('--prefill-cpu-share','0')):
-        require(val(args,k) == v, 'Unexpected '+k)
+        require(val(args,k,merged) == v, 'Unexpected '+k)
     require(not any(a == '--config' or a.startswith('--config=') for a in args), 'Config-driven argv not reviewed')
     require(not any(a in ('--lm-head-draft','--relaxed-drafting') or
         (a.startswith(('--mtp-', '--draft-', '--gdn-', '--ngram-draft', '--ngram-prefetch',
                        '--adaptive-draft', '--cpu-verify-', '--dspark')) and a not in VALUE_FLAGS | SWITCH_FLAGS)
         for a in args), 'Unreviewed speculation-related argument')
-    original = Path(val(args,'--context-store'))
+    original = Path(val(args,'--context-store',merged))
     require(original.is_absolute() and original.name and '..' not in original.parts,
             'Expected an absolute context-store directory')
     trial = original.with_name(original.name+'.tethys-mtp-ab')
+    return rewrite(args, trial), original, trial
+
+
+def rewrite(args, trial):
     new = []
     i = 0
     while i < len(args):
@@ -116,7 +122,65 @@ def plan(args):
         else:
             new.append(a)
             i += 1
-    return new, original, trial
+    return new
+
+
+def unique_object(pairs):
+    result = {}
+    for key,value in pairs:
+        require(key not in result, 'Duplicate JSON config key: '+key)
+        result[key]=value
+    return result
+
+
+def config_words(config):
+    require(isinstance(config,dict), 'Config must be a JSON object')
+    words=[]
+    for key,value in config.items():
+        require(isinstance(key,str) and key and not key.startswith('-') and key not in ('api-key','config'),
+                'Unreviewed config key')
+        flag='--'+key
+        if type(value) is bool:
+            if value:
+                words.append(flag)
+        elif isinstance(value,list):
+            require(key in ('graft','lora','allowed-host','context-store-peer'), 'Unreviewed array option')
+            for item in value:
+                require(type(item) in (str,int,float), 'Unreviewed array item')
+                words.extend((flag,word(item)))
+        else:
+            require(type(value) in (str,int,float),'Unreviewed config value type')
+            words.extend((flag,word(value)))
+    return words
+
+
+def word(value):
+    if type(value) is float and value.is_integer() and abs(value)<2**53:
+        return str(int(value))
+    return value if isinstance(value,str) else json.dumps(value,allow_nan=False)
+
+
+def plan_with_config(args, config, target_path):
+    require(args.count('--config')==1, 'Expected exactly one --config FILE')
+    pos=args.index('--config')
+    require(pos+1<len(args), 'Missing config path')
+    cli=args[:pos]+args[pos+2:]
+    # NInfer reads ordered JSON options first, then CLI, so last scalar wins.
+    effective=config_words(config)+cli
+    _,original,trial=plan(effective,merged=True)
+    target= rewrite(cli,trial)
+    target.extend(('--config',str(target_path)))
+    if '--spec' not in target:
+        target.extend(('--spec','none'))
+    new_config=dict(config)
+    for flag in VALUE_FLAGS | SWITCH_FLAGS:
+        new_config.pop(flag[2:],None)
+    if 'spec' in new_config:
+        new_config['spec']='none'
+    if 'context-store' in new_config:
+        new_config['context-store']=str(trial)
+    # The copied config retains all other flags, including ordered repeatable arrays.
+    return target,original,trial,new_config,effective
 
 
 def quote_systemd(s):
@@ -130,17 +194,19 @@ def render(args):
             + ' '.join(quote_systemd(x) for x in args)+'\n').encode()
 
 
-def put(data):
-    require(not DROP.parent.is_symlink() and not DROP.is_symlink(), 'Unsafe override path')
-    DROP.parent.mkdir(parents=True, exist_ok=True)
-    fd,p = tempfile.mkstemp(prefix='.mtp-ab-',dir=DROP.parent)
+def put(data, path=DROP, owner=None):
+    require(not path.parent.is_symlink() and not path.is_symlink(), 'Unsafe override path')
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd,p = tempfile.mkstemp(prefix='.mtp-ab-',dir=path.parent)
     try:
         with os.fdopen(fd,'wb') as f:
             os.fchmod(f.fileno(),0o600)
+            if owner is not None:
+                os.fchown(f.fileno(),owner.pw_uid,owner.pw_gid)
             f.write(data)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(p,DROP)
+        os.replace(p,path)
     finally:
         if os.path.exists(p):
             os.unlink(p)
@@ -212,11 +278,29 @@ def main():
     require(not DROP.is_symlink(), 'Unsafe override symlink')
     p = pid()
     base = unit_args(UNIT.read_text())
-    target, original, trial = plan(base)
+    config_bytes=None
+    config_source=None
+    source_bytes=None
+    if '--config' in base:
+        config_source=Path(val(base,'--config'))
+        if not config_source.is_absolute():
+            config_source=(Path('/proc')/str(p)/'cwd'/config_source).resolve()
+        source_bytes=config_source.read_bytes()
+        config=json.loads(source_bytes,object_pairs_hook=unique_object)
+        target,original,trial,new_config,effective=plan_with_config(base,config,TRIAL_CONFIG)
+        config_bytes=(json.dumps(new_config,ensure_ascii=False,indent=2,allow_nan=False)+'\n').encode()
+    else:
+        target,original,trial=plan(base)
+        effective=base
     override = render(target)
     current = DROP.exists()
     if current:
         require(DROP.read_bytes()==override, 'Override differs from reviewed plan; inspect manually')
+        if config_bytes is not None:
+            require(not TRIAL_CONFIG.is_symlink() and TRIAL_CONFIG.read_bytes()==config_bytes,
+                    'Trial config differs from reviewed plan')
+    elif config_bytes is not None:
+        require(not TRIAL_CONFIG.exists() and not TRIAL_CONFIG.is_symlink(), 'Stale trial config; inspect manually')
     expect = target if current else base
     exe = (Path('/proc')/str(p)/'exe').resolve()
     require(exe==Path(base[0]).resolve() and argv(p)==expect, 'Live argv differs from expected direct unit')
@@ -239,15 +323,17 @@ def main():
     if desired:
         require(original.is_dir() and not original.is_symlink(), 'Original context store missing/unsafe')
         require(not trial.is_symlink() and (not trial.exists() or trial.is_dir()), 'Unsafe trial store')
-        disk=Path(val(base,'--context-nvme-dir'))
+        disk=Path(val(effective,'--context-nvme-dir',True))
         require(disk.is_dir(), 'Missing NVMe scratch directory')
-        nvme=int(val(base,'--context-nvme-mib'))*MIB
-        store=int(val(base,'--context-store-max-gib'))*GIB
+        nvme=int(val(effective,'--context-nvme-mib',True))*MIB
+        store=int(val(effective,'--context-store-max-gib',True))*GIB
         same_fs=original.stat().st_dev==disk.stat().st_dev
         free=shutil.disk_usage(disk).free+scratch_bytes(p,disk)
         require(free >= 2*nvme+(store if same_fs else 0), 'Insufficient disk headroom for trial store and NVMe tier')
         if not same_fs:
             require(shutil.disk_usage(original).free>=store, 'Insufficient space for trial store')
+    if config_source is not None:
+        require(config_source.read_bytes()==source_bytes,'Original config changed during preflight')
     if not idle(api('/v1/load')) or pid()!=p or argv(p)!=expect:
         raise RuntimeError('Live state changed; retry when idle')
     def abort(signum, frame):
@@ -263,9 +349,13 @@ def main():
                 trial.mkdir(mode=0o700)
                 os.chown(trial,owner.pw_uid,owner.pw_gid)
             require(trial.stat().st_uid==owner.pw_uid,'Unexpected trial store owner')
+            if config_bytes is not None:
+                put(config_bytes,TRIAL_CONFIG,owner)
             put(override)
         else:
             DROP.unlink()
+            if config_bytes is not None:
+                TRIAL_CONFIG.unlink()
         run('systemctl','daemon-reload')
         run('systemctl','start',*STACK)
         wait_ready(target if desired else base,version,exe,load['capacity'])
@@ -274,9 +364,14 @@ def main():
         print('SWITCH_FAILED; restoring prior runtime configuration',flush=True)
         run('systemctl','stop',*STACK)
         if current:
+            if config_bytes is not None:
+                put(config_bytes,TRIAL_CONFIG,owner)
             put(override)
-        elif DROP.exists() and DROP.read_bytes()==override:
-            DROP.unlink()
+        else:
+            if DROP.exists() and DROP.read_bytes()==override:
+                DROP.unlink()
+            if config_bytes is not None and TRIAL_CONFIG.exists() and TRIAL_CONFIG.read_bytes()==config_bytes:
+                TRIAL_CONFIG.unlink()
         run('systemctl','daemon-reload')
         if RECOVERY.exists():
             print('Guard recovery/latch present: prior config restored, stack left stopped for inspection',flush=True)
