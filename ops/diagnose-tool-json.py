@@ -13,7 +13,9 @@ from pathlib import Path
 
 EXPECTED = {
     '9e0dff88c8ed6e59167c0a5b193fee3d62e912c7817dfb1c5ffb0b6651aa47f6': 'pinned upstream (unpatched)',
-    'e61905ecec1a3696128c4331412ec41f79351aa752c57002f43ab52f47a1813c': 'current Tethys dispatcher',
+    '8dda2b92224999424cf3d1f69d953c4c891e25a07fd8c197d05507a6bb855b80': 'Tethys original 2026-12-14 (string params)',
+    'e61905ecec1a3696128c4331412ec41f79351aa752c57002f43ab52f47a1813c': 'Tethys dispatcher before literal control repair',
+    '3523b607582a150cafb5b9a827d8b29c9668b3075f702819049f034fa2569394': 'Tethys dispatcher with literal control repair',
 }
 BASE = Path('/app/backend/open_webui/utils')
 
@@ -163,7 +165,7 @@ def source_report():
         out[name] = {'sha256': digest, 'mtime': int(path.stat().st_mtime),
                      'markers': {key: key in text for key in
                                  ('def _dispatch_read(', 'def _dispatch_repair_structure(',
-                                  'def _dispatch_json_hint(', 'def resolve_tool_call(',
+                                  'def _dispatch_json_hint(', 'def _dispatch_escape_literal_controls(', 'def resolve_tool_call(',
                                   'Tethys tool failure visibility v1',
                                   'Tethys native tool retry reasoning v1')}}
         if name == 'tool_search.py':
@@ -308,6 +310,26 @@ def inside(args):
             if not is_json_failure(call, result):
                 continue
             counts['json_failures'] += 1
+            if args.summary:
+                raw = call.get('arguments')
+                provider = call.get('provider_function') or {}
+                if call.get('name') == 'call_tool':
+                    candidate = raw
+                elif isinstance(provider, dict) and provider.get('name') == 'call_tool':
+                    candidate = provider.get('arguments')
+                else:
+                    counts['history_replay_not_dispatcher'] += 1
+                    continue
+                replayed = replay(search, candidate, None, strict)
+                members = replayed.get('members', [])
+                if members and len(members) == replayed.get('count') and all(x.get('ok') and x.get('unwrapped') for x in members):
+                    counts['history_replay_accepted'] += 1
+                else:
+                    counts['history_replay_rejected'] += 1
+                    for member in members:
+                        if not member.get('ok'):
+                            counts['rejected_' + member.get('category', 'other')] += 1
+                continue
             if len(report['json_failures']) >= args.samples:
                 continue
             detail = diagnose_call(call, result, calling, search, strict)
@@ -331,6 +353,7 @@ def main():
     parser.add_argument('--chat-id', help='Optional chat UUID from its browser URL')
     parser.add_argument('--limit', type=int, default=30)
     parser.add_argument('--samples', type=int, default=8)
+    parser.add_argument('--summary', action='store_true', help='Replay all recorded JSON failures and report aggregate parser acceptance only')
     parser.add_argument('--inside', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
     if not 1 <= args.limit <= 100 or not 1 <= args.samples <= 25:
@@ -344,6 +367,8 @@ def main():
                '--limit', str(args.limit), '--samples', str(args.samples)]
     if args.chat_id:
         command += ['--chat-id', args.chat_id]
+    if args.summary:
+        command += ['--summary']
     subprocess.run(command, input=Path(__file__).read_bytes(), check=True)
 
 

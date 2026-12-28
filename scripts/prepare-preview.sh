@@ -31,6 +31,7 @@ for overlay in (a,b):
 PY
 python3 "$root/patch_transport.py" "$work/upstream"
 python3 "$root/patch_tool_discovery.py" "$work/upstream"
+python3 "$root/patch_tool_json_controls.py" "$work/upstream"
 python3 "$root/patch_model_controls.py" "$work/upstream"
 python3 "$root/patch_cache_lifecycle.py" "$work/upstream"
 python3 "$root/patch_tool_retry_reasoning.py" "$work/upstream"
