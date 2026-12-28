@@ -76,6 +76,147 @@ async def tethys_maybe_retry_payload(request, payload, metadata, user, url, head
     return tethys_retry_payload(payload)
 '''
 
+V1_HELPERS = HELPERS
+CONFIG_SOURCE = '''
+import json as _tethys_json
+from pathlib import Path as _TethysPath
+
+_TETHYS_DEFAULT_RETRY_CONFIG = {
+    'scope': 'admins', 'user_ids': [], 'force_after': 3, 'force_mode': 'original',
+    'force_budget': 2048,
+}
+_TETHYS_RETRY_BUDGETS = {'low': 800, 'medium': 2048, 'high': 40960}
+
+
+def tethys_retry_config_path():
+    from open_webui.env import DATA_DIR
+    return _TethysPath(DATA_DIR) / 'tethys-tool-retry.json'
+
+
+def tethys_validate_retry_config(value):
+    if not isinstance(value, dict) or set(value) - set(_TETHYS_DEFAULT_RETRY_CONFIG):
+        raise ValueError('Invalid tool retry configuration keys')
+    config = {**_TETHYS_DEFAULT_RETRY_CONFIG, **value}
+    if config['scope'] not in ('off', 'admins', 'all', 'selected'):
+        raise ValueError('Invalid scope')
+    ids = config['user_ids']
+    if not isinstance(ids, list) or not all(isinstance(x, str) and 0 < len(x) <= 128 for x in ids):
+        raise ValueError('Invalid user IDs')
+    if type(config['force_after']) is not int or not 1 <= config['force_after'] <= 100:
+        raise ValueError('force_after must be between 1 and 100')
+    if config['force_mode'] not in ('original', 'low', 'medium', 'high', 'custom'):
+        raise ValueError('Invalid forced thinking mode')
+    if type(config['force_budget']) is not int or not 1 <= config['force_budget'] <= 1000000:
+        raise ValueError('force_budget must be a positive integer, up to 1000000')
+    config['user_ids'] = list(dict.fromkeys(ids))
+    return config
+
+
+def tethys_load_retry_config():
+    path = tethys_retry_config_path()
+    try:
+        return tethys_validate_retry_config(_tethys_json.loads(path.read_text(encoding='utf-8')))
+    except FileNotFoundError:
+        return tethys_validate_retry_config({})
+    except (OSError, ValueError, TypeError, RecursionError):
+        # Fail closed on malformed configuration, never enable community by accident.
+        return tethys_validate_retry_config({'scope': 'off'})
+'''
+
+HELPERS = '''
+
+# Tethys native tool retry reasoning v1
+from contextlib import contextmanager as _tethys_contextmanager
+from contextvars import ContextVar as _TethysContextVar
+
+_tethys_retry_request = _TethysContextVar('tethys_retry_request', default=None)
+''' + CONFIG_SOURCE + '''
+
+def tethys_retry_round(previous, output):
+    """Count consecutive failed tool rounds, not assistant text or historical calls."""
+    failed = [item for item in output if item.get('type') == 'function_call_output'
+              and item.get('status') == 'failed']
+    return min(previous + 1, 100) if failed else 0
+
+
+def tethys_retry_user_allowed(config, user):
+    role = getattr(user, 'role', None)
+    if role not in ('admin', 'user') or config['scope'] == 'off':
+        return False
+    return (role == 'admin' or config['scope'] == 'all'
+            or (config['scope'] == 'selected' and getattr(user, 'id', None) in config['user_ids']))
+
+
+def tethys_fast_retry(count, output, final_answer_requested, user):
+    """Return one immutable per-request override; None means the original profile."""
+    if final_answer_requested or count < 1:
+        return None
+    config = tethys_load_retry_config()
+    if not tethys_retry_user_allowed(config, user):
+        return None
+    # Never encourage repeating a rejected or suppressed action.
+    for item in output:
+        if item.get('type') != 'function_call_output' or item.get('status') != 'failed':
+            continue
+        for part in item.get('output', []):
+            text = str(part.get('text', '')).lower()
+            if any(marker in text for marker in (
+                'not approved', 'permission denied', 'access denied', 'not authorized',
+                'tool-call iteration limit', 'retry_disposition', 'do not repeat',
+            )):
+                return None
+    if count < config['force_after']:
+        return ('fast', None)
+    mode = config['force_mode']
+    if mode == 'original':
+        return None
+    budget = config['force_budget'] if mode == 'custom' else _TETHYS_RETRY_BUDGETS[mode]
+    return ('force', budget)
+
+
+@_tethys_contextmanager
+def tethys_retry_scope(request, decision):
+    token = _tethys_retry_request.set((request, decision) if decision else None)
+    try:
+        yield
+    finally:
+        _tethys_retry_request.reset(token)
+
+
+def tethys_retry_payload(payload, decision):
+    mode, budget = decision
+    enabled = mode == 'force'
+    result = {**payload, 'reasoning_effort': 'medium' if enabled else 'none',
+              'enable_thinking': enabled}
+    if enabled:
+        # Keep the original output limits and leave room for actual tool JSON.
+        limit = result.get('max_completion_tokens', result.get('max_tokens'))
+        if type(limit) is int and limit > 0:
+            reserve = min(1024, limit // 2)
+            budget = max(1, min(budget, limit - reserve))
+        result['thinking_budget'] = budget
+    else:
+        # NInfer rejects a literal thinking_budget=0.
+        result.pop('thinking_budget', None)
+    kwargs = result.get('chat_template_kwargs')
+    if isinstance(kwargs, dict) and 'enable_thinking' in kwargs:
+        result['chat_template_kwargs'] = {**kwargs, 'enable_thinking': enabled}
+    return result
+
+
+async def tethys_maybe_retry_payload(request, payload, metadata, user, url, headers,
+                                     *, compatible, supports):
+    scoped = _tethys_retry_request.get()
+    if (scoped is None or scoped[0] is not request or not compatible
+            or (metadata or {}).get('task')
+            or not tethys_retry_user_allowed(tethys_load_retry_config(), user)):
+        return payload
+    auth = {k: v for k, v in headers.items() if k.lower() in ('authorization', 'api-key')}
+    if not await supports(url, auth):
+        return payload
+    return tethys_retry_payload(payload, scoped[1])
+'''
+
 OLD_CALL = """                        res = await generate_chat_completion(
                             request,
                             new_form_data,
@@ -137,9 +278,13 @@ def patch_middleware(source):
 
 def patch_router(source):
     if MARK in source:
-        if source.count(NEW_ROUTER) != 1 or not source.endswith(HELPERS):
-            raise ValueError('Existing tool retry router differs from v1')
-        return source
+        if source.count(NEW_ROUTER) != 1:
+            raise ValueError('Existing tool retry router hook differs from reviewed source')
+        if source.endswith(HELPERS):
+            return source
+        if source.endswith(V1_HELPERS):
+            return source[:-len(V1_HELPERS)] + HELPERS
+        raise ValueError('Existing tool retry helper differs from reviewed versions')
     if 'open_webui.utils.tethys_ninfer_cache import inject' not in source:
         raise ValueError('NInfer cache capability gate missing; install cache lifecycle first')
     return replace_once(source, OLD_ROUTER, NEW_ROUTER) + HELPERS

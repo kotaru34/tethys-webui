@@ -1,6 +1,6 @@
 # Native tool retry reasoning
 
-For administrator requests on a verified local NInfer Chat Completions provider,
+For authorized users on a verified local NInfer Chat Completions provider,
 a failed native tool round temporarily disables thinking for the next model
 request. The existing failure result remains in context; nothing is automatically
 executed again, and the model supplies corrected arguments through the normal
@@ -12,12 +12,16 @@ The temporary provider request uses `reasoning_effort=none` and
 `thinking_budget`: NInfer 0210032 rejects a literal budget of zero. It preserves
 the normal completion limit. The override ends when the provider request
 returns, even on an exception. Subsequent successful tool rounds use the
-original configured mode. At most two consecutive failed rounds get the
-override; subsequent failures retain normal reasoning until a successful round.
+original configured mode. Once the configured consecutive failure threshold
+is reached, the recovery request uses the configured forced thinking preset
+(or restores the original profile). The threshold counts failed *rounds*, not
+individual entries in a parallel batch. A round with at least one failure counts
+once. A successful round resets the counter.
+
 Final-answer/iteration-stop conditions, permission and approval denials are
 not overridden. Provider capability detection uses the existing NInfer cache
 capability endpoint and fails closed on unsupported providers; no auxiliary
-task or community member request is modified.
+task request is modified.
 
 This applies to the streaming native tool loop, not legacy function calling,
 resuming an explicitly paused approval, or directly calling the provider API.
@@ -33,10 +37,52 @@ python3 -B ops/hotfix-tool-retry-reasoning.py --check
 python3 -B ops/hotfix-tool-retry-reasoning.py
 ```
 
-The installer validates exact source anchors, saves the original two files,
-checks container health, and restores them if installation or restart fails.
-Installation restarts Open WebUI and may interrupt active chats. Rebuilding
-with `scripts/prepare-preview.sh` includes the same change.
+The installer supports upgrading the exact original fixed-policy patch, validates
+source anchors, saves the original two files, checks container health, and restores
+them if installation or restart fails. Installation restarts Open WebUI and may
+interrupt active chats. Rebuilding with `scripts/prepare-preview.sh` includes the
+same change.
+
+## Configuration (no restart after upgrade)
+
+All commands use the same installer script. Settings are persisted in
+`DATA_DIR/tethys-tool-retry.json` inside the container (normally the mounted
+`/app/backend/data` directory). They take effect for subsequent tool rounds.
+Invalid configuration disables recovery rather than silently granting access.
+
+```sh
+# Show current settings.
+python3 -B ops/hotfix-tool-retry-reasoning.py --show-config
+
+# Enable for admins and normal users, fast retries after failures 1 and 2,
+# force Medium thinking after failure 3 and subsequent failures.
+python3 -B ops/hotfix-tool-retry-reasoning.py --configure \
+  --scope all --force-after 3 --force-mode medium
+
+# Administrators plus specified normal users. Repeated --user-id replaces the list.
+python3 -B ops/hotfix-tool-retry-reasoning.py --configure \
+  --scope selected --user-id USER_ID_1 --user-id USER_ID_2
+
+# Custom forced thinking budget (in tokens).
+python3 -B ops/hotfix-tool-retry-reasoning.py --configure \
+  --force-mode custom --force-budget 12000
+
+# Turn off recovery completely or restore backward-compatible defaults.
+python3 -B ops/hotfix-tool-retry-reasoning.py --configure --scope off
+python3 -B ops/hotfix-tool-retry-reasoning.py --reset-config
+```
+
+`--scope admins` (default), `all`, `selected` (admins plus allowlist),
+`off`. Pending accounts are never included. `--force-after` accepts 1–100
+(default 3). `--force-mode original` (default) restores the original selected
+mode, even if it is None; `low` (800), `medium` (2048), `high` (40960),
+`custom` (`--force-budget`, default 2048) actually enable thinking. Forced
+presets follow the Tethys model-control budget mapping; the wire request uses
+`reasoning_effort=medium`, enabled thinking, and the chosen budget. The budget
+is capped by the existing completion limit when specified, to leave room for
+tool arguments. No output limit is increased. Each forced mode is active only
+for that continuation and is reapplied on consecutive failed rounds until a
+successful round resets recovery. Config updates are serialized and atomic.
 
 ## Verification
 
@@ -46,9 +92,8 @@ Run the focused tests:
 python3 -m unittest discover -s tests -p test_tool_retry_reasoning.py -v
 ```
 
-For a live acceptance check, use an admin chat with a nonzero Thinking mode
-and a harmless read-only tool. Observe the actual provider payloads for a
-malformed call and then a corrected call. The failed round's continuation
-must use none/false without a thinking budget; the next normal continuation
-must have its original reasoning parameters. Successful calls without an
-earlier failure must not change reasoning.
+For a live acceptance check, use a harmless read-only tool. Observe the actual
+provider payloads for a malformed call and then a corrected call. The failed
+round's continuation must use none/false without a thinking budget until the
+threshold; the next normal continuation must restore the original parameters.
+Successful calls without an earlier failure must not change reasoning.
