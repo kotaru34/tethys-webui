@@ -17,12 +17,15 @@ helper = runpy.run_path(str(ROOT / 'ops/hotfix-call-tool-brackets.py'))
 PATHS = (reasoning['MIDDLEWARE'], reasoning['ROUTER'], ui['API'])
 UPSTREAM = 'f8e9e6cef585b4bb83029d717ac4bef47ddb2a28'
 MARKER = b'Save retry settings'
+# This installer-only update leaves the original reviewed UI artifact unchanged.
+COMPATIBLE_FRONTEND_REVISIONS = {'b374c42ccae244a81c752630b674f51e183d6167'}
+FRONTEND_TRANSACTION = (ROOT / 'ops/frontend-overlay-transaction.py').read_text()
 
 
 def unpack(artifact, destination, revision):
     manifest = json.loads((artifact / 'manifest.json').read_text())
     archive = artifact / 'frontend.tar.gz'
-    if manifest.get('revision') != revision or manifest.get('upstream') != UPSTREAM:
+    if manifest.get('revision') not in ({revision} | COMPATIBLE_FRONTEND_REVISIONS) or manifest.get('upstream') != UPSTREAM:
         raise ValueError('Artifact revision does not match this checkout')
     with archive.open('rb') as f:
         digest = hashlib.file_digest(f, 'sha256').hexdigest()
@@ -100,16 +103,7 @@ def main():
             write(old, new)
             if read() != new:
                 raise RuntimeError('Backend verification failed')
-            inside("""import os,sys
-active='/app/build'; staged,rollback=sys.argv[1:]
-assert not os.path.exists(rollback)
-os.rename(active,rollback)
-try:
-    os.rename(staged,active)
-except BaseException:
-    os.rename(rollback,active)
-    raise
-""", staged, rollback)
+            inside(FRONTEND_TRANSACTION, 'install', '/app/build', staged, rollback)
             swapped = True
             docker('restart', container)
             helper['wait_health'](container)
@@ -131,20 +125,12 @@ else:
                 raise RuntimeError('Concurrent backend source change; review ' + str(backup))
             write(actual, old)
             if swapped:
-                inside("""import os,sys
-old,failed=sys.argv[1:]
-os.rename('/app/build',failed)
-try:
-    os.rename(old,'/app/build')
-except BaseException:
-    os.rename(failed,'/app/build')
-    raise
-""", rollback, staged)
+                inside(FRONTEND_TRANSACTION, 'restore', '/app/build', staged, rollback)
             docker('restart', container)
             helper['wait_health'](container)
             raise
         print('PASS tool retry UI installed; OWUI healthy; hard-refresh the browser.')
-        print('Live-only update; retained rollback bundle. Rebuild branch for a persistent image.')
+        print('Live-only update; retained rollback bundle and previous hashed assets. Rebuild branch for a persistent image.')
 
 
 if __name__ == '__main__':

@@ -131,3 +131,11 @@ installation. Hard-refresh the browser after the restart. Subsequent
 configuration is entirely in the UI. A new production image built from this
 branch already contains the UI and backend; live-only changes otherwise
 disappear when an old image is recreated.
+
+The live frontend installer supports OverlayFS/lower-layer directories and
+mounted asset directories without renaming `/app/build`. It snapshots the
+previous bundle, atomically replaces individual files (entry documents last),
+verifies new assets, preserves old hashed assets for active browser tabs,
+and restores overwritten files/removes added files on rollback. The original
+UI artifact from commit `b374c42ccae244a81c752630b674f51e183d6167` is also
+accepted by this installer-only fix; no rebuild or redownload is needed.
