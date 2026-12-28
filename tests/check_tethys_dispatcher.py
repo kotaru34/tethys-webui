@@ -37,7 +37,7 @@ async def main(root):
     calling.normalize_arguments = scope["normalize_arguments"]
     sys.modules[calling.__name__] = calling
     functions(utils / "tool_search.py", ["apply_tool_search", "_dispatch_fields", "_dispatch_parse",
-              "_dispatch_json_pairs", "_dispatch_json_load", "_dispatch_repair_structure", "_dispatch_json_hint",
+              "_dispatch_json_pairs", "_dispatch_json_load", "_dispatch_repair_structure", "_dispatch_escape_literal_controls", "_dispatch_json_hint",
               "_dispatch_read", "_dispatch_aliases", "_dispatch_params_hint", "_dispatch_entries", "_dispatch_schema_errors",
               "split_tool_call_batches", "resolve_tool_call"], scope)
 
