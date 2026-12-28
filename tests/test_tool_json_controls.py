@@ -46,5 +46,16 @@ class LiteralControlTests(unittest.TestCase):
         fixed=patch.patch_helper(base)
         self.assertEqual(patch.patch_helper(fixed),fixed)
 
+
+class UpgradeBundleTests(unittest.TestCase):
+    def test_checked_out_helper_matches_bundle(self):
+        installer = runpy.run_path(str(ROOT / 'ops/hotfix-tool-json-dispatcher.py'))
+        source = (ROOT / 'tool_discovery/tethys.py').read_text()
+        self.assertEqual(installer['digest'](source), installer['BUNDLE']['helper_base'])
+        updated = installer['upgrade_helper'](source)
+        self.assertEqual(installer['digest'](updated), installer['BUNDLE']['helper_target'])
+        self.assertEqual(installer['upgrade_helper'](updated), updated)
+        self.assertIn('elif call.get("name")=="call_tool":', updated)
+
 if __name__ == '__main__':
     unittest.main()
