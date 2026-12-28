@@ -10,9 +10,9 @@ import time
 
 ROUTER = '/app/backend/open_webui/routers/openai.py'
 CONTROL = '/tmp/tethys-context-trace.json'
-MARKER = '# Tethys context trace v1'
+MARKER = '# Tethys context trace v2'
 TRACE = '''
-    # Tethys context trace v1
+    # Tethys context trace v2
     def _tethys_context_probe(body, stage, wire=None):
         try:
             import hashlib as _hashlib
@@ -101,6 +101,25 @@ HOOK = """    payload = JSONCodec.dumps(payload)
 """
 
 
+RESPONSE_ANCHOR = "        # Check if response is SSE\n"
+RESPONSE_HOOK = """        if _tethys_trace_active:
+            try:
+                import hashlib as _trace_hashlib
+                import json as _trace_json
+                _provider_request = r.headers.get('x-request-id')
+                log.warning('TETHYS_CONTEXT_TRACE %s', _trace_json.dumps({
+                    'stage': 'provider_response_headers', 'request': _tethys_probe_id,
+                    'provider_request': _trace_hashlib.sha256(_provider_request.encode()).hexdigest()[:16]
+                                        if _provider_request else None,
+                    'http_status': r.status,
+                }))
+            except Exception:
+                pass
+
+        # Check if response is SSE
+"""
+
+
 def patch(source):
     nodes = [n for n in ast.walk(ast.parse(source)) if isinstance(n, ast.AsyncFunctionDef)
              and n.name == 'generate_chat_completion']
@@ -110,13 +129,15 @@ def patch(source):
     lines = source.splitlines(keepends=True)
     part = ''.join(lines[n.lineno-1:n.end_lineno])
     if MARKER in part:
-        if part.count(TRACE) != 1 or part.count(HOOK) != 1:
+        if part.count(TRACE) != 1 or part.count(HOOK) != 1 or part.count(RESPONSE_HOOK) != 1:
             raise ValueError('Existing trace differs from reviewed source')
         return source
+    if '# Tethys context trace v1' in part:
+        raise ValueError('Prior trace V1 installed; restore its saved router backup before V2')
     anchor = '    payload = {**form_data}\n'
-    if part.count(anchor) != 1 or part.count(OUT) != 1:
+    if part.count(anchor) != 1 or part.count(OUT) != 1 or part.count(RESPONSE_ANCHOR) != 1:
         raise ValueError('Incompatible router source; no change')
-    part = part.replace(anchor, TRACE + '\n' + anchor, 1).replace(OUT, HOOK, 1)
+    part = part.replace(anchor, TRACE + '\n' + anchor, 1).replace(OUT, HOOK, 1).replace(RESPONSE_ANCHOR, RESPONSE_HOOK, 1)
     result = ''.join(lines[:n.lineno-1]) + part + ''.join(lines[n.end_lineno:])
     ast.parse(result)
     return result

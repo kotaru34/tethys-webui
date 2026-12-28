@@ -36,6 +36,37 @@ class ContextDrift(unittest.TestCase):
         self.assertFalse(d['signature']('call_tool is available'))
         self.assertFalse(d['signature']({'image_url': Q}))
 
+    def test_composite_ids_and_incident_time(self):
+        rows = [
+            ('chat-u', None, 'user', 1, 1, 'Continue', None, None),
+            ('chat-a', 'u', 'assistant', 2, 2, '', [
+                {'type': 'reasoning', 'content': Q, 'started_at': 10.5, 'ended_at': 30.5}
+            ], None),
+        ]
+        result = d['explain'](rows, 'chat')['signature_hits'][0]
+        self.assertEqual(result['ancestor_user_turns'], 1)
+        self.assertEqual(result['ancestor_chain_status'], 'root')
+        self.assertEqual(result['last_ancestor_user'], d['digest']('u'))
+        self.assertEqual(result['hits'][0]['started_at'], 10.5)
+        self.assertEqual(result['hits'][0]['ended_at'], 30.5)
+
+    def test_ninfer_correlation_does_not_dump_sensitive_fields(self):
+        import tempfile
+        report = {'chats': [{'signature_hits': [{'hits': [{'started_at': 1000, 'ended_at': 1020}]}]}]}
+        with tempfile.TemporaryDirectory() as t:
+            log = Path(t)/'request.jsonl'
+            event = {'event':'request_done','timestamp_unix_ms':1021000,
+                     'request': {'http_request_id':'opaque-id', 'request_id': 3,'message_count':10},
+                     'result':{'prefix_cache_hit_tokens':100, 'generated_token_ids':[123,456],
+                               'computed_prefill_tokens':20,'secret':'do not leak'}}
+            log.write_text(json.dumps(event)+'\n'+json.dumps({**event, 'timestamp_unix_ms':100})+'\n')
+            res = d['ninfer_window'](report,[log])
+            self.assertEqual(len(res['events']), 1)
+            self.assertEqual(res['events'][0]['prefix_cache_hit_tokens'], 100)
+            self.assertNotIn('generated_token_ids', json.dumps(res))
+            self.assertNotIn('opaque-id', json.dumps(res))
+            self.assertNotIn('do not leak', json.dumps(res))
+
     def test_summary_source(self):
         row = ('a', None, 'assistant', 3, 3, None, None, Q)
         self.assertEqual(d['analyze'](row)['hits'], ['context_summary'])
@@ -44,7 +75,11 @@ class ContextDrift(unittest.TestCase):
         s = '''async def generate_chat_completion(request, form_data, user):
     payload = {**form_data}
     payload = JSONCodec.dumps(payload)
-    return payload
+    try:
+        # Check if response is SSE
+        return payload
+    except Exception:
+        raise
 
 async def other():
     payload = JSONCodec.dumps(payload)

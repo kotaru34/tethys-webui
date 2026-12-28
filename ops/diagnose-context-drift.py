@@ -5,6 +5,7 @@ import asyncio
 from collections import Counter
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import unicodedata
@@ -55,12 +56,18 @@ def role(value):
     return value if isinstance(value, str) and value in ROLE_NAMES else 'unknown'
 
 
-def analyze(row):
+def analyze(row, chat_id=None):
     # row comes from explicit SELECT below, never serialize it directly
     mid, parent, r, created, updated, content, output, summary = row
+    # OWUI stores composite primary keys but parent_id is the unprefixed message ID.
+    if chat_id:
+        mid = mid.removeprefix(f'{chat_id}-')
+        parent = parent.removeprefix(f'{chat_id}-') if parent else parent
     result = {'message': digest(mid), 'parent': digest(parent) if parent else None, 'role': role(r),
               'created_at': created, 'updated_at': updated, 'hits': []}
     content, output = decode(content), decode(output)
+    if r == 'user':
+        result['content_fingerprint'] = digest(json.dumps(content, sort_keys=True, ensure_ascii=True))
     if signature(content):
         result['hits'].append('stored_content')
     if signature(summary):
@@ -74,7 +81,11 @@ def analyze(row):
             typ = typ if isinstance(typ, str) and typ in ITEM_NAMES else 'other'
             counts[typ] += 1
             if signature(item):
-                result['hits'].append({'item_index': idx, 'type': typ})
+                hit = {'item_index': idx, 'type': typ}
+                for key in ('started_at', 'ended_at', 'duration'):
+                    if type(item.get(key)) in (int, float):
+                        hit[key] = item[key]
+                result['hits'].append(hit)
     elif signature(output):
         result['hits'].append('unstructured_output')
     if counts:
@@ -82,8 +93,8 @@ def analyze(row):
     return result
 
 
-def explain(rows):
-    reports = [analyze(row) for row in rows]
+def explain(rows, chat_id=None):
+    reports = [analyze(row, chat_id) for row in rows]
     by_id = {r['message']: r for r in reports}
     incidents = []
     for r in reports:
@@ -98,11 +109,14 @@ def explain(rows):
             if node is None:
                 break
             ancestors.append(node)
+        last_user = next((a for a in ancestors if a['role'] == 'user'), None)
         incidents.append({**r, 'ancestor_signature_hits': [
             {'message': a['message'], 'role': a['role'], 'hits': a['hits']}
             for a in reversed(ancestors) if a['hits']],
             'ancestor_user_turns': sum(a['role'] == 'user' for a in ancestors),
-            'last_ancestor_user': next((a['message'] for a in ancestors if a['role'] == 'user'), None)})
+            'last_ancestor_user': last_user['message'] if last_user else None,
+            'last_ancestor_user_fingerprint': last_user.get('content_fingerprint') if last_user else None,
+            'ancestor_chain_status': 'missing_parent' if node is None else ('cycle' if node['parent'] else 'root')})
     return {'scanned_messages': len(reports), 'roles': dict(Counter(r['role'] for r in reports)),
             'signature_hits': incidents,
             'compaction_items': sum(r.get('output_types', {}).get('open_webui:context_compaction', 0) for r in reports)}
@@ -141,7 +155,7 @@ async def fetch(args):
                 "AND lower(CAST(m.content AS TEXT)) LIKE :needle"),
                 {'owner': owner, 'cid': chat_id, 'needle': '%call_tool%'})).all()
             other_hits = [created for created, content in matches if signature(decode(content))]
-            report['chats'].append({'chat_id': chat_id, **explain(rows),
+            report['chats'].append({'chat_id': chat_id, **explain(rows, chat_id),
                 'legacy_history_signature_roles': dict(legacy_counts),
                 'same_owner_other_chat_user_hit_count': len(other_hits),
                 'same_owner_other_chat_first_hit_at': min(other_hits) if other_hits else None})
@@ -153,8 +167,102 @@ async def fetch(args):
         if p.exists():
             raw = p.read_bytes()
             report['source'][rel] = {'sha256': hashlib.sha256(raw).hexdigest(),
-                                     'signature_in_source': signature(raw.decode('utf-8', 'replace'))}
+                                     'signature_in_source': signature(raw.decode('utf-8', 'replace')),
+                                     'contains_diagnostic_trace': b'Tethys context trace v' in raw}
     return report
+
+
+def ninfer_logs(paths):
+    """Discover the active NInfer request-log file without echoing process argv."""
+    found = set(Path(p).resolve() for p in paths)
+    if found:
+        return sorted(found)
+    for proc in Path('/proc').iterdir():
+        if not proc.name.isdecimal():
+            continue
+        try:
+            argv = (proc/'cmdline').read_bytes().decode('utf-8', 'replace').split(chr(0))
+            if not argv or Path(argv[0]).name != 'ninfer-serve':
+                continue
+            for i, arg in enumerate(argv):
+                if arg == '--request-log-jsonl' and i+1 < len(argv):
+                    name = argv[i+1]
+                elif arg.startswith('--request-log-jsonl='):
+                    name = arg.split('=', 1)[1]
+                else:
+                    continue
+                path = Path(name)
+                if not path.is_absolute():
+                    path = (proc/'cwd')/path
+                if path.is_file():
+                    found.add(path.resolve())
+        except (OSError, ValueError):
+            continue
+    return sorted(found)
+
+
+def ninfer_window(report, paths):
+    windows = []
+    for chat in report['chats']:
+        for incident in chat['signature_hits']:
+            for hit in incident['hits']:
+                if not isinstance(hit, dict) or type(hit.get('started_at')) not in (int, float):
+                    continue
+                start = hit['started_at']
+                end = hit.get('ended_at', start)
+                if not isinstance(end, (int, float)):
+                    end = start
+                windows.append((start-60, max(start, end)+120))
+    result = {'incident_windows_unix': windows, 'logs_found': len(paths), 'events': [],
+              'note': 'Time overlap is correlation only, not proof of request identity.'}
+    if not windows:
+        return result
+    for path in paths:
+        try:
+            with path.open('rb') as f:
+                # Bound disk reads and report truncation instead of implying a complete search.
+                size = os.fstat(f.fileno()).st_size
+                if size > 256*1024*1024:
+                    f.seek(size-256*1024*1024)
+                    f.readline()
+                    result['tail_only'] = True
+                for line in f:
+                    if b'"request_done"' not in line and b'"request_start"' not in line:
+                        continue
+                    try:
+                        event = json.loads(line)
+                    except (ValueError, RecursionError):
+                        continue
+                    ts = event.get('timestamp_unix_ms')
+                    if type(ts) not in (int, float) or not any(a <= ts/1000 <= b for a,b in windows):
+                        continue
+                    if event.get('event') not in ('request_done', 'request_start'):
+                        continue
+                    request = event.get('request') or {}
+                    metrics = event.get('result') or {}
+                    timing = event.get('timings_seconds') or {}
+                    out = {'event': event['event'], 'timestamp_unix_ms': ts,
+                           'request': digest(request.get('http_request_id')) if request.get('http_request_id') else None,
+                           'server_request_number': request.get('request_id'),
+                           'message_count': request.get('message_count'),
+                           'tool_count': request.get('tool_count'),
+                           'has_tool_history': request.get('has_tool_history'),
+                           'thinking_budget': request.get('effective_thinking_budget')}
+                    for k in ('prompt_tokens','completion_tokens','computed_prefill_tokens','prefix_cache_hit_tokens','tool_call_count'):
+                        if type(metrics.get(k)) in (int,float):
+                            out[k] = metrics[k]
+                    if isinstance(metrics.get('prefix_reuse_path'), str):
+                        # Fixed enum in NInfer, not generated text.
+                        out['prefix_reuse_path'] = metrics['prefix_reuse_path'][:64]
+                    if type(timing.get('total')) in (int,float):
+                        out['total_seconds'] = timing['total']
+                    if len(result['events']) < 60:
+                        result['events'].append(out)
+                    else:
+                        result['events_truncated'] = True
+        except OSError:
+            result['unreadable_logs'] = result.get('unreadable_logs', 0)+1
+    return result
 
 
 def main():
@@ -162,6 +270,8 @@ def main():
     parser.add_argument('--container', default='open-webui')
     parser.add_argument('--title', default=TITLE)
     parser.add_argument('--chat-id')
+    parser.add_argument('--ninfer-log', action='append', default=[], help='Optional host JSONL path; auto-discovered by --ninfer')
+    parser.add_argument('--ninfer', action='store_true', help='Correlate with existing host NInfer request logs; no restart')
     parser.add_argument('--inside', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.inside:
@@ -172,9 +282,16 @@ def main():
         return
     subprocess.run(['docker', 'inspect', '--format', 'container={{.Name}} image={{.Config.Image}} started={{.State.StartedAt}}',
                     args.container], check=True)
-    subprocess.run(['docker', 'exec', '-i', '-w', '/app/backend', args.container, 'python', '-B', '-', '--inside',
+    completed = subprocess.run(['docker', 'exec', '-i', '-w', '/app/backend', args.container, 'python', '-B', '-', '--inside',
                     '--title', args.title, *(['--chat-id', args.chat_id] if args.chat_id else [])],
-                   input=Path(__file__).read_bytes(), check=True)
+                   input=Path(__file__).read_bytes(), check=True, stdout=subprocess.PIPE)
+    output = completed.stdout.decode('utf-8', 'replace')
+    print(output, end='')
+    if args.ninfer or args.ninfer_log:
+        report = json.loads(output.split('=== TETHYS_CONTEXT_DRIFT_BEGIN ===',1)[1].split('=== TETHYS_CONTEXT_DRIFT_END ===',1)[0])
+        print('=== TETHYS_NINFER_INCIDENT_BEGIN ===')
+        print(json.dumps(ninfer_window(report, ninfer_logs(args.ninfer_log)), indent=2))
+        print('=== TETHYS_NINFER_INCIDENT_END ===')
 
 
 if __name__ == '__main__':
