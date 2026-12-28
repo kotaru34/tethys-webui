@@ -53,6 +53,19 @@ class DiagnosticTests(unittest.TestCase):
         result = d.replay(Fake(), json.dumps({'tool_name':'terminal','params':{'command':'exit 7'}}))
         self.assertTrue(result['members'][0]['unwrapped'])
 
+    def test_remaining_errors_after_control_repair(self):
+        import runpy
+        patch = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'patch_tool_json_controls.py'))
+        scope = {}
+        exec(patch['HELPER'], scope)
+        search = SimpleNamespace(_dispatch_escape_literal_controls=scope['_dispatch_escape_literal_controls'])
+        raw = json.dumps({'tool_name':'terminal','params':'{"command":"hello\n"bad"stuff"}'})
+        result = d.remaining_json_errors(search, raw)
+        self.assertIn("params: Expecting ',' delimiter (interior)", result)
+        self.assertNotIn('hello', json.dumps(result))
+        raw = json.dumps({'tool_name':'terminal','params':'{"command":'})
+        self.assertIn('params: Expecting value (EOF)', d.remaining_json_errors(search, raw))
+
     def test_parser_error_redacted(self):
         value = d.parser_error('Error: calls[0].params: invalid JSON at line 2, column 6: secret')
         self.assertEqual(value['line'], 2)

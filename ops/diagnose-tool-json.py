@@ -268,6 +268,54 @@ def diagnose_call(call, result, calling, search, strict):
     return report
 
 
+def remaining_json_errors(search, candidate):
+    """Classify strict syntax still invalid after the same structural/control repair.
+
+    Only standard decoder messages and field level are returned, never payloads.
+    Counts are diagnostic clues, not authorization to guess missing values.
+    """
+    def inspect_layers(raw, path):
+        for _ in range(2):
+            if not isinstance(raw, str):
+                return raw, None
+            value = raw.strip()
+            fence = re.fullmatch(r'\x60\x60\x60(?:json)?\s*\n(.*?)\n\x60\x60\x60', value, re.DOTALL)
+            if fence:
+                value = fence[1].strip()
+            try:
+                raw = json.loads(value)
+            except json.JSONDecodeError:
+                repaired = value
+                if hasattr(search, '_dispatch_escape_literal_controls'):
+                    repaired = search._dispatch_escape_literal_controls(repaired)
+                if hasattr(search, '_dispatch_repair_structure'):
+                    repaired = search._dispatch_repair_structure(repaired)
+                try:
+                    raw = json.loads(repaired)
+                except json.JSONDecodeError as exc:
+                    location = 'EOF' if exc.pos >= len(repaired) else 'interior'
+                    return None, f'{path}: {exc.msg} ({location})'
+                except (ValueError, RecursionError):
+                    return None, f'{path}: decoder limit'
+            except (ValueError, RecursionError):
+                return None, f'{path}: decoder limit'
+        return raw, None
+
+    value, error = inspect_layers(candidate, 'envelope')
+    if error:
+        return [error]
+    errors = set()
+    for entry in extract_entries(value):
+        if not isinstance(entry, dict):
+            continue
+        for key in ('params', 'arguments', 'parameters', 'args'):
+            if key in entry:
+                _, error = inspect_layers(entry[key], 'params')
+                if error:
+                    errors.add(error)
+    return sorted(errors) or ['other shape, schema, duplicate field, or parser limits']
+
+
 async def read_records(args):
     from open_webui.internal.db import get_async_db
     from sqlalchemy import text
@@ -283,6 +331,9 @@ async def read_records(args):
             WHERE m.role='assistant' AND m.output IS NOT NULL AND u.role='admin'
         """
         params = {'limit': args.limit}
+        if args.since is not None:
+            query += ' AND m.created_at>=:since'
+            params['since'] = args.since
         if args.chat_id:
             query += ' AND m.chat_id=:chat_id'
             params['chat_id'] = args.chat_id
@@ -297,10 +348,11 @@ def inside(args):
     settings, rows = asyncio.run(read_records(args))
     report = {'source': source_report(), 'actual_imports': {'tool_search': search.__file__, 'tool_calling': calling.__file__},
               'stored_search_settings': settings, 'scanned_assistant_messages': len(rows),
-              'json_failures': [], 'counts': {}}
+              'json_failures': [], 'counts': {}, 'created_at_since': args.since}
     # The DB engine is a clue, not proof of each historic request's mode.
     strict = settings.get('chat.tool_search.engine') != 'tethys'
     counts = Counter()
+    remaining = Counter()
     for row in rows:
         output = decode_db(row[3])
         for call, result in reversed(list(collect_pairs(output))):
@@ -326,6 +378,7 @@ def inside(args):
                     counts['history_replay_accepted'] += 1
                 else:
                     counts['history_replay_rejected'] += 1
+                    remaining.update(remaining_json_errors(search, candidate))
                     for member in members:
                         if not member.get('ok'):
                             counts['rejected_' + member.get('category', 'other')] += 1
@@ -336,6 +389,8 @@ def inside(args):
             detail['message_updated_at'] = row[2]
             report['json_failures'].append(detail)
     report['counts'] = dict(counts)
+    if args.summary:
+        report['remaining_json_syntax'] = dict(remaining.most_common())
     # A small deterministic smoke test; neither variant can execute a command.
     command = "printf '%s\\n' \"test\"\n# test"
     examples = {'object_params': {'tool_name':'terminal','params':{'command':command}},
@@ -353,6 +408,7 @@ def main():
     parser.add_argument('--chat-id', help='Optional chat UUID from its browser URL')
     parser.add_argument('--limit', type=int, default=30)
     parser.add_argument('--samples', type=int, default=8)
+    parser.add_argument('--since', type=int, help='Only assistant messages created at or after this Unix timestamp (not old continuations)')
     parser.add_argument('--summary', action='store_true', help='Replay all recorded JSON failures and report aggregate parser acceptance only')
     parser.add_argument('--inside', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -367,6 +423,8 @@ def main():
                '--limit', str(args.limit), '--samples', str(args.samples)]
     if args.chat_id:
         command += ['--chat-id', args.chat_id]
+    if args.since is not None:
+        command += ['--since', str(args.since)]
     if args.summary:
         command += ['--summary']
     subprocess.run(command, input=Path(__file__).read_bytes(), check=True)
