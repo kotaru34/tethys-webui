@@ -25,8 +25,8 @@ class ContextDrift(unittest.TestCase):
         a = result['signature_hits'][1]
         self.assertEqual(a['ancestor_signature_hits'], [])
         self.assertEqual(a['ancestor_user_turns'], 1)
-        self.assertEqual(a['hits'], [{'item_index': 1, 'type': 'open_webui:context_compaction'},
-                                     {'item_index': 2, 'type': 'reasoning'}])
+        self.assertEqual(a['hits'], [{'item_index': 1, 'type': 'open_webui:context_compaction', 'signatures': ['phantom_ru_tool_example']},
+                                     {'item_index': 2, 'type': 'reasoning', 'signatures': ['phantom_ru_tool_example']}])
         self.assertNotIn(Q, json.dumps(result, ensure_ascii=False))
         self.assertNotIn('secret tool result', json.dumps(result))
 
@@ -34,6 +34,8 @@ class ContextDrift(unittest.TestCase):
         self.assertTrue(d['signature'](Q.upper()))
         self.assertTrue(d['signature']({'text': Q}))
         self.assertFalse(d['signature']('call_tool is available'))
+        self.assertEqual(d['signatures']('For which tasks is call_tool actually more accurate than a direct call, and for which is the opposite? Give one concrete example.'), ['phantom_en_tool_accuracy'])
+        self.assertEqual(d['signatures']('продолжим? с чем именно был связан твой предыдущий провал — с формулировкой ответа или с тем, как ты выбирал инструмент?'), ['phantom_ru_previous_failure'])
         self.assertFalse(d['signature']({'image_url': Q}))
 
     def test_composite_ids_and_incident_time(self):

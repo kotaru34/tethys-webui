@@ -11,7 +11,11 @@ import subprocess
 import unicodedata
 
 TITLE = 'continue tethys-search development'
-WORDS = ('приведи пример', 'явный вызов через call_tool', 'прямой вызов', 'невозможен или менее точен')
+PATTERNS = {
+    'phantom_ru_tool_example': ('приведи пример', 'явный вызов через call_tool', 'прямой вызов', 'невозможен или менее точен'),
+    'phantom_en_tool_accuracy': ('for which tasks', 'call_tool actually more accurate', 'direct call', 'give one concrete example'),
+    'phantom_ru_previous_failure': ('продолжим', 'с чем именно был связан твой предыдущий провал', 'формулировкой ответа', 'как ты выбирал инструмент'),
+}
 ROLE_NAMES = {'user', 'assistant', 'system', 'tool', 'developer'}
 ITEM_NAMES = {'message', 'reasoning', 'function_call', 'function_call_output', 'open_webui:context_compaction'}
 BASE = Path('/app/backend/open_webui')
@@ -39,13 +43,18 @@ def strings(value):
                 yield from strings(part)
 
 
-def signature(value):
+def signatures(value):
+    hits = set()
     for text in strings(value):
         s = ' '.join(unicodedata.normalize('NFKC', text).casefold().split())
-        matches = sum(w in s for w in WORDS)
-        if matches >= 3 and WORDS[1] in s:
-            return True
-    return False
+        for name, words in PATTERNS.items():
+            if words[1] in s and sum(w in s for w in words) >= 3:
+                hits.add(name)
+    return sorted(hits)
+
+
+def signature(value):
+    return bool(signatures(value))
 
 
 def digest(value):
@@ -70,8 +79,10 @@ def analyze(row, chat_id=None):
         result['content_fingerprint'] = digest(json.dumps(content, sort_keys=True, ensure_ascii=True))
     if signature(content):
         result['hits'].append('stored_content')
+        result['content_signatures'] = signatures(content)
     if signature(summary):
         result['hits'].append('context_summary')
+        result['summary_signatures'] = signatures(summary)
     counts = Counter()
     if isinstance(output, list):
         for idx, item in enumerate(output):
@@ -81,7 +92,7 @@ def analyze(row, chat_id=None):
             typ = typ if isinstance(typ, str) and typ in ITEM_NAMES else 'other'
             counts[typ] += 1
             if signature(item):
-                hit = {'item_index': idx, 'type': typ}
+                hit = {'item_index': idx, 'type': typ, 'signatures': signatures(item)}
                 for key in ('started_at', 'ended_at', 'duration'):
                     if type(item.get(key)) in (int, float):
                         hit[key] = item[key]
@@ -152,8 +163,7 @@ async def fetch(args):
             matches = (await db.execute(text(
                 "SELECT m.created_at,m.content FROM chat_message m JOIN chat c ON c.id=m.chat_id "
                 "WHERE c.user_id=:owner AND c.id<>:cid AND m.role='user' "
-                "AND lower(CAST(m.content AS TEXT)) LIKE :needle"),
-                {'owner': owner, 'cid': chat_id, 'needle': '%call_tool%'})).all()
+                ), {'owner': owner, 'cid': chat_id})).all()
             other_hits = [created for created, content in matches if signature(decode(content))]
             report['chats'].append({'chat_id': chat_id, **explain(rows, chat_id),
                 'legacy_history_signature_roles': dict(legacy_counts),

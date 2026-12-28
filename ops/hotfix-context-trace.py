@@ -35,9 +35,12 @@ TRACE = '''
             def _signature(value):
                 if isinstance(value, str):
                     _s = ' '.join(_unicode.normalize('NFKC', value).casefold().split())
-                    _words = ('приведи пример', 'явный вызов через call_tool',
-                              'прямой вызов', 'невозможен или менее точен')
-                    return _words[1] in _s and sum(w in _s for w in _words) >= 3
+                    _patterns = (
+                        ('приведи пример', 'явный вызов через call_tool', 'прямой вызов', 'невозможен или менее точен'),
+                        ('for which tasks', 'call_tool actually more accurate', 'direct call', 'give one concrete example'),
+                        ('продолжим', 'с чем именно был связан твой предыдущий провал', 'формулировкой ответа', 'как ты выбирал инструмент'),
+                    )
+                    return any(w[1] in _s and sum(x in _s for x in w) >= 3 for w in _patterns)
                 if isinstance(value, list):
                     return any(_signature(x) for x in value)
                 if isinstance(value, dict):
