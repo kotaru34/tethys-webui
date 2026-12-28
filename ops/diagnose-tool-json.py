@@ -106,6 +106,19 @@ def parser_error(value):
     match = re.search(r'line (\d+), column (\d+)', text)
     if match:
         result.update(line=int(match[1]), column=int(match[2]))
+    # The dispatcher uses fixed paths for encoded calls/entries. Keep only the
+    # indices/known field labels and standard decoder reason, never argument text.
+    path = re.search(r'(call_tool arguments|calls(?:\[\d+\] \(call \d+\))?(?:\.params)?):', text)
+    if path:
+        result['parse_path'] = path[1]
+    if result['category'] == 'invalid_json':
+        for reason in ('invalid control character at', 'unterminated string starting at',
+                       "expecting ',' delimiter", "expecting ':' delimiter",
+                       'expecting property name enclosed in double quotes', 'expecting value',
+                       r'invalid \uxxxx escape', r'invalid \escape', 'extra data'):
+            if reason in text:
+                result['json_reason'] = reason
+                break
     if '.params' in text or 'params:' in text:
         result['stage_hint'] = 'params'
     elif 'call_tool argument' in text:
@@ -305,7 +318,19 @@ def remaining_json_errors(search, candidate):
     if error:
         return [error]
     errors = set()
-    for entry in extract_entries(value):
+    if isinstance(value, dict) and 'calls' in value:
+        entries, error = inspect_layers(value['calls'], 'calls')
+        if error:
+            return [error]
+        if isinstance(entries, dict):
+            entries = [entries]
+    else:
+        entries = value if isinstance(value, list) else [value]
+    for entry in entries if isinstance(entries, list) else []:
+        entry, error = inspect_layers(entry, 'call entry')
+        if error:
+            errors.add(error)
+            continue
         if not isinstance(entry, dict):
             continue
         for key in ('params', 'arguments', 'parameters', 'args'):
@@ -353,6 +378,7 @@ def inside(args):
     strict = settings.get('chat.tool_search.engine') != 'tethys'
     counts = Counter()
     remaining = Counter()
+    observed_paths = Counter()
     for row in rows:
         output = decode_db(row[3])
         for call, result in reversed(list(collect_pairs(output))):
@@ -362,6 +388,10 @@ def inside(args):
             if not is_json_failure(call, result):
                 continue
             counts['json_failures'] += 1
+            observed = parser_error(result_text(result))
+            if observed.get('parse_path') or observed.get('json_reason'):
+                path = re.sub(r'\[\d+\] \(call \d+\)', '[]', observed.get('parse_path', 'unknown'))
+                observed_paths[path + ': ' + observed.get('json_reason', observed['category'])] += 1
             if args.summary:
                 raw = call.get('arguments')
                 provider = call.get('provider_function') or {}
@@ -391,6 +421,7 @@ def inside(args):
     report['counts'] = dict(counts)
     if args.summary:
         report['remaining_json_syntax'] = dict(remaining.most_common())
+        report['observed_json_error_paths'] = dict(observed_paths.most_common())
     # A small deterministic smoke test; neither variant can execute a command.
     command = "printf '%s\\n' \"test\"\n# test"
     examples = {'object_params': {'tool_name':'terminal','params':{'command':command}},

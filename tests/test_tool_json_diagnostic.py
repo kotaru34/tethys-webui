@@ -66,6 +66,18 @@ class DiagnosticTests(unittest.TestCase):
         raw = json.dumps({'tool_name':'terminal','params':'{"command":'})
         self.assertIn('params: Expecting value (EOF)', d.remaining_json_errors(search, raw))
 
+    def test_encoded_calls_and_entries_diagnosed(self):
+        search = SimpleNamespace()
+        bad = '{"tool_name":"terminal","params":'
+        self.assertIn('call entry: Expecting value (EOF)',
+                      d.remaining_json_errors(search, json.dumps({'calls':[bad]})))
+        self.assertIn('calls: Expecting value (EOF)',
+                      d.remaining_json_errors(search, json.dumps({'calls':'['})))
+        saved = 'Error: calls[0] (call 1): invalid JSON at line 1, column 50: Expecting property name enclosed in double quotes. No calls in this batch were executed.'
+        info = d.parser_error(saved)
+        self.assertEqual(info['parse_path'], 'calls[0] (call 1)')
+        self.assertEqual(info['json_reason'], 'expecting property name enclosed in double quotes')
+
     def test_parser_error_redacted(self):
         value = d.parser_error('Error: calls[0].params: invalid JSON at line 2, column 6: secret')
         self.assertEqual(value['line'], 2)
