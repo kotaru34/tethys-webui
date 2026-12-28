@@ -97,3 +97,37 @@ provider payloads for a malformed call and then a corrected call. The failed
 round's continuation must use none/false without a thinking budget until the
 threshold; the next normal continuation must restore the original parameters.
 Successful calls without an earlier failure must not change reasoning.
+
+## Web administration
+
+Open **Settings → Admin → Features → Tool retry reasoning**
+(`/?settings=admin:features`). The section has its own Save retry settings,
+Reload and Defaults buttons. Select account names rather than typing IDs,
+set the consecutive failed-round threshold, choose the forced mode and
+optionally set a custom budget. Settings are written to the same file and
+apply on the next tool round; no restart is needed for subsequent changes.
+Only administrators can read or write this configuration. Concurrent edits
+from the CLI or another administrator are detected instead of silently overwritten.
+
+The frontend must be compiled; the old backend-only hotfix cannot add a UI.
+The combined CI build exports a frontend-only artifact
+`tethys-tool-retry-ui` **after** the full disposable acceptance suite succeeds.
+Download the artifact from the exact successful workflow run corresponding
+to your checkout, then on the OWUI host:
+
+```sh
+python3 -B ops/hotfix-tool-retry-ui.py --artifact-dir /path/to/artifact --check
+python3 -B ops/hotfix-tool-retry-ui.py --artifact-dir /path/to/artifact
+```
+
+This updates the existing container in place (only the reviewed backend hooks
+and static frontend bundle), leaves the database, tools, grants, mounts and
+environment unchanged, and restarts the container once. The installer checks
+the upstream container label and exact artifact revision/hash, and keeps the
+old frontend directory and original Python files for rollback. The current
+frontend is a complete bundle from the branch, not a byte patch of arbitrary
+custom assets: review any unrelated live frontend-only modifications before
+installation. Hard-refresh the browser after the restart. Subsequent
+configuration is entirely in the UI. A new production image built from this
+branch already contains the UI and backend; live-only changes otherwise
+disappear when an old image is recreated.

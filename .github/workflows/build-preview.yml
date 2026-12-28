@@ -26,3 +26,34 @@ jobs:
         run: python -m playwright install --with-deps chromium
       - name: Run combined HTTP, MCP, memory, controls and browser acceptance
         run: bash scripts/community-acceptance.sh "$RUNNER_TEMP/combined-build" tethys-webui:ci
+      - name: Export verified tool retry frontend
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/tool-retry-ui"
+          mkdir -p "$out"
+          cid="$(docker create tethys-webui:ci)"
+          trap 'docker rm "$cid" >/dev/null' EXIT
+          docker cp "$cid:/app/build" "$out/build"
+          tar -C "$out" -czf "$out/frontend.tar.gz" build
+          rm -rf "$out/build"
+          python - "$out" <<'PY'
+          import hashlib,json,os,sys
+          from pathlib import Path
+          p=Path(sys.argv[1])
+          with (p/'frontend.tar.gz').open('rb') as f:
+              digest=hashlib.file_digest(f,'sha256').hexdigest()
+          (p/'manifest.json').write_text(json.dumps({'revision':os.environ['GITHUB_SHA'],'upstream':'f8e9e6cef585b4bb83029d717ac4bef47ddb2a28','sha256':digest}))
+          PY
+          python - "$out" <<'PY'
+          import os,runpy,sys,tempfile
+          from pathlib import Path
+          installer=runpy.run_path('ops/hotfix-tool-retry-ui.py')
+          with tempfile.TemporaryDirectory() as tmp:
+              installer['unpack'](Path(sys.argv[1]),Path(tmp),os.environ['GITHUB_SHA'])
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tethys-tool-retry-ui
+          path: ${{ runner.temp }}/tool-retry-ui/
+          if-no-files-found: error
+          retention-days: 14

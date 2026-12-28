@@ -111,6 +111,7 @@ done
 stage native-search python "$TETHYS_COMMUNITY_ROOT/tests/native_search_acceptance.py" "$(cat "$work/accounts.json")" "$second"
 stage tethys-schema python "$TETHYS_COMMUNITY_ROOT/tests/tethys_schema_acceptance.py"
 stage chromium python "$TETHYS_COMMUNITY_ROOT/tests/browser_ui_acceptance.py"
+stage tool-retry-ui python "$TETHYS_COMMUNITY_ROOT/tests/tool_retry_ui_acceptance.py"
 stage global-filter python "$TETHYS_COMMUNITY_ROOT/tests/global_filter_acceptance.py"
 stage inherited-resources python "$TETHYS_COMMUNITY_ROOT/tests/inherited_resources_acceptance.py" "$(cat "$work/accounts.json")" "$second"
 docker exec -i "$name" python - < "$TETHYS_COMMUNITY_ROOT/ops/inventory.py" > "$work/redacted-inventory.json"
