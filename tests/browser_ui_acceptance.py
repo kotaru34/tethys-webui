@@ -65,6 +65,17 @@ def exercise_browser():
         editor.fill("TETHYS_CONTROL_FIXTURE:high:text")
         page.get_by_role("button",name="Send message",exact=True).click()
         expect(page.get_by_text("Control fixture accepted.",exact=True)).to_be_visible(timeout=90000)
+        # First request choices must survive creation, reload and a different chat.
+        page.wait_for_url("**/c/*",timeout=30000)
+        first_url=page.url
+        cid=first_url.split("/c/")[-1].split("?")[0]
+        user_token=login("user@example.test")
+        saved=call("/api/v1/chats/"+cid,user_token)
+        picks=saved["chat"]["params"]["model_controls"]["tethys-ci-model"]
+        assert picks=={"thinking":"xhigh","task_mode":"text"},picks
+        page.reload(wait_until="domcontentloaded")
+        expect(page.locator('[data-model-control="thinking"]')).to_have_text("High",timeout=60000)
+        expect(page.locator('[data-model-control="task_mode"]')).to_have_text("Text")
         # Fresh page with the same authenticated context, not a reload of the prior chat.
         page.close()
         frames.clear()
@@ -72,6 +83,31 @@ def exercise_browser():
         page.goto("http://127.0.0.1:18080/",wait_until="domcontentloaded")
         editor=page.locator('[contenteditable="true"][role="textbox"]').first
         expect(editor).to_be_visible(timeout=60000)
+        expect(page.locator('[data-model-control="thinking"]')).to_have_text("Medium",timeout=60000)
+        expect(page.locator('[data-model-control="task_mode"]')).to_have_text("Standard")
+        # A saved chat with no explicit state also follows the model default.
+        old=call("/api/v1/chats/new",user_token,{"chat":{"title":"No saved control fixture",
+                    "models":["tethys-ci-model"],"history":{"messages":{},"currentId":None}}})
+        page.goto("http://127.0.0.1:18080/c/"+old["id"],wait_until="domcontentloaded")
+        expect(page.locator('[data-model-control="thinking"]')).to_have_text("Medium",timeout=60000)
+        expect(page.locator('[data-model-control="task_mode"]')).to_have_text("Standard")
+        page.goto(first_url,wait_until="domcontentloaded")
+        expect(page.locator('[data-model-control="thinking"]')).to_have_text("High",timeout=60000)
+        expect(page.locator('[data-model-control="task_mode"]')).to_have_text("Text")
+        # Changing a saved chat persists immediately via the native params PATCH.
+        page.locator('[data-model-control="thinking"]').click()
+        slider=page.get_by_role("slider",name="Thinking")
+        with page.expect_response(lambda r:r.request.method=="PATCH" and r.url.endswith("/params")) as patched:
+            slider.focus()
+            slider.press("Home")
+        assert patched.value.ok
+        page.keyboard.press("Escape")
+        page.reload(wait_until="domcontentloaded")
+        expect(page.locator('[data-model-control="thinking"]')).to_have_text("None",timeout=60000)
+        page.goto("http://127.0.0.1:18080/",wait_until="domcontentloaded")
+        editor=page.locator('[contenteditable="true"][role="textbox"]').first
+        expect(editor).to_be_visible(timeout=60000)
+        expect(page.locator('[data-model-control="thinking"]')).to_have_text("Medium",timeout=60000)
         # Wait for the authenticated Socket.IO handshake, not merely a visible composer.
         import time
         deadline=time.monotonic()+30
