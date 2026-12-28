@@ -22,9 +22,23 @@ TRIAL_CONFIG = DROP.with_suffix('.json')
 RECOVERY = Path('/run/tethys-power-guard/recovery.json')
 GIB = 1024**3
 MIB = 1024**2
-VALUE_FLAGS = {'--draft-tokens', '--mtp-draft-vocab'}
-SWITCH_FLAGS = {'--mtp-joint-acceptance', '--mtp-staged-drafts', '--mtp-constrained',
-                '--gdn-async-commit'}
+# Reviewed against src/serve/serve_options.cpp at NInfer 0210032.
+REQUIRED_SWITCH_FLAGS = {'--mtp-joint-acceptance', '--mtp-staged-drafts',
+                         '--mtp-constrained', '--gdn-async-commit'}
+VALUE_FLAGS = {'--draft-tokens', '--mtp-draft-vocab', '--draft-model',
+               '--dspark-window', '--draft-min-p', '--dspark-adaptive',
+               '--ngram-draft-tokens', '--mtp-batch-drafts', '--adaptive-draft-tokens',
+               '--ngram-min-match', '--draft-context-rows', '--cpu-verify-workers'}
+SWITCH_FLAGS = REQUIRED_SWITCH_FLAGS | {'--no-mtp-constrained', '--mtp-rows-verify',
+               '--ngram-prefetch', '--cpu-verify-misses', '--lm-head-draft', '--mtp-experts-q4'}
+OPTIONAL_VALUE_FLAGS = {'--relaxed-drafting'}
+# These are core model/decode settings, not speculative-only options.
+KEEP_FLAGS = {'--gdn-head-map', '--gdn-state-fp16', '--ngram-flag-wait',
+              '--ngram-volume', '--ngram-keepalive-ms', '--ngram-ram-mib'}
+REMOVE_FLAGS = VALUE_FLAGS | SWITCH_FLAGS | OPTIONAL_VALUE_FLAGS
+RELATED_PREFIXES = ('--mtp-', '--no-mtp-', '--draft-', '--gdn-', '--ngram-',
+                    '--adaptive-draft', '--cpu-verify-', '--dspark',
+                    '--lm-head-draft', '--relaxed-drafting')
 
 
 def require(ok, msg):
@@ -88,15 +102,25 @@ def plan(args, merged=False):
     require(val(args, '--spec', merged) == 'mtp' and val(args, '--draft-tokens', merged) == '7',
             'Expected the reviewed seven-draft MTP profile')
     require(val(args, '--mtp-draft-vocab', merged) == 'off', 'Unreviewed MTP vocab profile')
-    for key in SWITCH_FLAGS:
+    for key in REQUIRED_SWITCH_FLAGS:
         require(args.count(key) >= 1 if merged else args.count(key)==1, 'Expected '+key)
     for k,v in (('--max-concurrency','2'), ('--prefill-chunk','4096'), ('--prefill-cpu-share','0')):
         require(val(args,k,merged) == v, 'Unexpected '+k)
     require(not any(a == '--config' or a.startswith('--config=') for a in args), 'Config-driven argv not reviewed')
-    require(not any(a in ('--lm-head-draft','--relaxed-drafting') or
-        (a.startswith(('--mtp-', '--draft-', '--gdn-', '--ngram-draft', '--ngram-prefetch',
-                       '--adaptive-draft', '--cpu-verify-', '--dspark')) and a not in VALUE_FLAGS | SWITCH_FLAGS)
-        for a in args), 'Unreviewed speculation-related argument')
+    unknown = {a for a in args if a.startswith(RELATED_PREFIXES)
+               and a not in REMOVE_FLAGS | KEEP_FLAGS}
+    require(not unknown, 'Unreviewed speculation-related option(s): ' +
+            ', '.join(sorted(a.split('=',1)[0] if re.fullmatch(r'--[a-z][a-z0-9-]{0,80}(?:=.*)?',a)
+                             else '<unrecognized option syntax>' for a in unknown)))
+    if '--speed' in args:
+        require(val(args,'--speed',merged) != 'fast', '--speed fast can reenable speculation')
+    require('--no-mtp-constrained' not in args or
+            max(i for i,a in enumerate(args) if a in ('--mtp-constrained','--no-mtp-constrained'))
+            == max(i for i,a in enumerate(args) if a=='--mtp-constrained'),
+            'Effective MTP constrained profile differs')
+    require(not any(k in args for k in ('--context-store-peer','--context-store-s3-endpoint',
+                                        '--context-store-s3-bucket')),
+            'Remote checkpoint store not isolated by trial path')
     original = Path(val(args,'--context-store',merged))
     require(original.is_absolute() and original.name and '..' not in original.parts,
             'Expected an absolute context-store directory')
@@ -113,7 +137,14 @@ def rewrite(args, trial):
             new += [a,'none']
             i += 2
         elif a in VALUE_FLAGS:
+            require(i+1 < len(args) and not args[i+1].startswith('--'), 'Missing value for '+a)
             i += 2
+        elif a in OPTIONAL_VALUE_FLAGS:
+            i += 1
+            if i < len(args) and re.match(r'^[+-]?[0-9.]',args[i]):
+                require(re.fullmatch(r'[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?',args[i])
+                        and 0 <= float(args[i]) <= 1, 'Invalid optional probability for '+a)
+                i += 1
         elif a in SWITCH_FLAGS:
             i += 1
         elif a == '--context-store':
@@ -173,7 +204,7 @@ def plan_with_config(args, config, target_path):
     if '--spec' not in target:
         target.extend(('--spec','none'))
     new_config=dict(config)
-    for flag in VALUE_FLAGS | SWITCH_FLAGS:
+    for flag in REMOVE_FLAGS:
         new_config.pop(flag[2:],None)
     if 'spec' in new_config:
         new_config['spec']='none'
@@ -310,7 +341,7 @@ def main():
     require(load.get('model')=='Qwen3.8-Flash-Next', 'Wrong model')
     require(health.get('status')=='ok', 'Engine not healthy')
     print('MODE', 'MTP_OFF_TRIAL' if current else 'MTP_7', 'VERSION',version,flush=True)
-    print('PLAN: --spec none; remove draft tokens and MTP/GDN-only flags; separate checkpoint store; base unit untouched',flush=True)
+    print('PLAN: --spec none; remove speculative-only flags; preserve core GDN/ngram options; separate checkpoint store; base unit untouched',flush=True)
     if a.check:
         print('CHECK_PASS', 'IDLE' if idle(load) else 'BUSY (stop tasks before applying)',flush=True)
         return

@@ -29,7 +29,7 @@ class MtpTrial(unittest.TestCase):
         self.assertEqual(BASE[6:10],['--spec','mtp','--draft-tokens','7'])
 
     def test_fail_closed_unknown_flags(self):
-        for flag in ('--mtp-rows-verify','--gdn-unknown','--draft-model','--lm-head-draft','--config'):
+        for flag in ('--mtp-unknown','--gdn-unknown','--draft-unknown','--lm-head-draft-unknown','--config'):
             with self.subTest(flag=flag), self.assertRaises(RuntimeError):
                 m['plan'](BASE+[flag])
 
@@ -83,7 +83,50 @@ class MtpTrial(unittest.TestCase):
 
     def test_config_rejects_unreviewed_active_speculation(self):
         with self.assertRaises(RuntimeError):
-            m['plan_with_config'](BASE+['--config','/config'],{'mtp-rows-verify':True},Path('/run/trial.json'))
+            m['plan_with_config'](BASE+['--config','/config'],{'mtp-unknown':True},Path('/run/trial.json'))
+
+    def test_all_reviewed_option_classes(self):
+        # Exercise every recognized option at once (a parser fixture, not a valid
+        # production combination of distinct speculative backends).
+        extra=[]
+        for flag in sorted(m['VALUE_FLAGS']-{'--draft-tokens','--mtp-draft-vocab'}):
+            extra.extend((flag,'1'))
+        extra.extend(sorted(m['SWITCH_FLAGS']-m['REQUIRED_SWITCH_FLAGS']-{'--no-mtp-constrained'}))
+        extra.extend(['--relaxed-drafting','0.75'])
+        keep=['--gdn-head-map','--gdn-state-fp16','--ngram-flag-wait','--ngram-keepalive-ms','100']
+        target,*_=m['plan'](BASE+extra+keep)
+        expected,*_=m['plan'](BASE)
+        self.assertEqual(target,expected+keep)
+
+    def test_config_preserves_core_options_and_removes_all_speculation(self):
+        cfg={flag[2:]:True for flag in m['SWITCH_FLAGS']-{'--no-mtp-constrained'}}
+        cfg.update({flag[2:]:1 for flag in m['VALUE_FLAGS']})
+        cfg.update({'relaxed-drafting':0.5,'no-mtp-constrained':True,
+                    'gdn-head-map':True,'gdn-state-fp16':True,
+                    'ngram-flag-wait':True,'ngram-keepalive-ms':100})
+        target,_,_,new,_=m['plan_with_config'](BASE+['--config','/config'],cfg,Path('/run/trial.json'))
+        self.assertEqual(new,{'gdn-head-map':True,'gdn-state-fp16':True,
+                              'ngram-flag-wait':True,'ngram-keepalive-ms':100})
+        self.assertFalse(set(target)&m['REMOVE_FLAGS'])
+
+    def test_optional_probability(self):
+        expected,*_=m['plan'](BASE)
+        for suffix in (['--relaxed-drafting'],['--relaxed-drafting','.25'],['--relaxed-drafting','1e-1']):
+            self.assertEqual(m['plan'](BASE+suffix+['--gdn-head-map'])[0],expected+['--gdn-head-map'])
+        for suffix in (['--relaxed-drafting','4'],['--draft-model','--gdn-head-map']):
+            with self.assertRaises(RuntimeError):
+                m['plan'](BASE+suffix)
+
+    def test_unknown_diagnostic_names_only_and_speed_guard(self):
+        with self.assertRaisesRegex(RuntimeError,'--mtp-surprise') as caught:
+            m['plan'](BASE+['--mtp-surprise=SECRET'])
+        self.assertNotIn('SECRET',str(caught.exception))
+        with self.assertRaisesRegex(RuntimeError,'reenable'):
+            m['plan'](BASE+['--speed','fast'])
+
+    def test_remote_checkpoint_store_refused(self):
+        with self.assertRaisesRegex(RuntimeError,'Remote checkpoint'):
+            m['plan'](BASE+['--context-store-peer','https://example.invalid'])
 
     def test_idle_only(self):
         self.assertTrue(m['idle']({'requests':{'running':0,'admitted':0}}))
