@@ -109,5 +109,10 @@ def normalize_browser_payload(body):
     body["features"]={"memory":features.get("memory") is True}
     body["tool_ids"]=allowed
     body["stream"]=True
-    body.pop("background_tasks",None)
+    # Only the native title task is safe to forward. Keep its explicit boolean
+    # value (including False, which OWUI uses for its non-LLM title fallback).
+    # All other background tasks and malformed values remain blocked.
+    tasks=body.pop("background_tasks",None)
+    if isinstance(tasks,dict) and type(tasks.get("title_generation")) is bool:
+        body["background_tasks"]={"title_generation":tasks["title_generation"]}
     return body

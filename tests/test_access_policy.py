@@ -25,6 +25,20 @@ class AccessPolicyTests(unittest.TestCase):
             self.assertEqual(result[0]["info"]["meta"]["toolIds"],["server:mcp:public-search"])
             self.assertNotIn("system",result[0]["info"]["params"])
             self.assertIn("system",original[1]["info"]["params"])
+    def test_native_title_task_only(self):
+        with patch.dict(os.environ,{"TETHYS_COMMUNITY_MODEL_ID":"yuki"},clear=True):
+            for flag in (True,False):
+                payload=normalize_browser_payload({"model":"yuki","background_tasks":{
+                    "title_generation":flag,"tags_generation":True,"follow_up_generation":True,
+                    "unknown_task":{"model":"private"}}})
+                self.assertEqual(payload["background_tasks"],{"title_generation":flag})
+            for tasks in (None,[],True,"title_generation",{},{"tags_generation":True},
+                          {"title_generation":1},{"title_generation":"true"},{"title_generation":{}},
+                          {"title_generation":None}):
+                payload=normalize_browser_payload({"model":"yuki","background_tasks":tasks})
+                self.assertNotIn("background_tasks",payload)
+            self.assertNotIn("background_tasks",normalize_browser_payload({"model":"yuki"}))
+
     def test_guidance_not_exposed_in_community_model_list(self):
         original=[{"id":"yuki","info":{"params":{"model_controls":{"mode":{"composer":"both",
             "options":{"a":{"label":"A","params":{},"composer_icon":"code","developer_hint":"private guidance"}}}}}}}]
