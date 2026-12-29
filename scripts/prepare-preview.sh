@@ -39,6 +39,8 @@ python3 "$root/patch_tool_failure_visibility.py" "$work/upstream"
 python3 "$root/tests/check_tool_failure_visibility.py" "$work/upstream"
 python3 "$root/patch_tool_retry_ui.py" "$work/upstream"
 python3 "$root/patch_chat_model_controls.py" "$work/upstream"
+python3 "$root/patch_provider_transport.py" "$work/upstream" --build
 python3 "$root/tests/check_tethys_dispatcher.py" "$work/upstream"
 python3 -m compileall -q "$work/analytics-overlay" "$work/upstream/backend/open_webui/utils/tethys_community_projection.py" "$work/upstream/backend/open_webui/utils/tethys_community_route.py"
 git -C "$work/upstream" diff --exit-code -- LICENSE
+
